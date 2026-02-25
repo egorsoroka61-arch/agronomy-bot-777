@@ -11,7 +11,7 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeybo
 # --- 1. НАЛАШТУВАННЯ ---
 # ВПИШИ СВОЇ ID СЮДИ: [111, 222]
 API_TOKEN = '8641455876:AAEt-VQa2dxRQZlOGhd1krymhZ6xzPm6yVY'
-ADMINS = [5965241633,1604690472] # Заміни на свої реальні ID
+ADMINS = [1604690472] # Заміни на свої реальні ID
 
 bot = Bot(token=API_TOKEN)
 dp = Dispatcher()
@@ -213,3 +213,4 @@ async def main():
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     asyncio.run(main())
+
