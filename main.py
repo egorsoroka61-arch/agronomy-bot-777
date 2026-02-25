@@ -10,7 +10,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import ReplyKeyboardMarkup, KeyboardButton
 
 # --- 1. НАЛАШТУВАННЯ ---
-API_TOKEN = os.getenv('BOT_TOKEN')
+API_TOKEN = os.getenv('8665781518:AAHTbqZDoWo1KZGHOAYQXEoSd8pB_C-bLH4')
 ADMINS = [595241633, 1604690472] # Твої ID зі скриншоту
 DB_PATH = '/app/data/group_bot.db'
 
@@ -68,3 +68,4 @@ async def main():
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     asyncio.run(main())
+
