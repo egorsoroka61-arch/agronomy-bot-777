@@ -11,7 +11,7 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeybo
 
 # --- 1. НАЛАШТУВАННЯ ---
 # Бот бере токен із вкладки Variables на Railway
-API_TOKEN = os.getenv('8665781518:AAHTbqZDoWo1KZGHOAYQXEoSd8pB_C-bLH4')
+API_TOKEN = os.getenv('8641455876:AAEqWYdQGOSp65CgtaqBPXEBkTBUx7CjMRo')
 ADMINS = [1604690472, 595241633] # Твої ID
 # Шлях до бази даних на підключеному диску Volume
 DB_PATH = '/app/data/group_bot.db'
@@ -158,3 +158,4 @@ async def main():
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     asyncio.run(main())
+
