@@ -18,7 +18,6 @@ DB_PATH = '/app/data/group_bot.db'
 bot = Bot(token=API_TOKEN)
 dp = Dispatcher()
 
-# Стани для адмінки
 class AdminStates(StatesGroup):
     waiting_for_hw_text = State()
 
@@ -27,7 +26,6 @@ def init_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
-    # Створюємо таблицю ДЗ, якщо вона зникла
     cursor.execute('CREATE TABLE IF NOT EXISTS homework (subject TEXT PRIMARY KEY, task TEXT)')
     conn.commit()
     conn.close()
@@ -36,7 +34,7 @@ def get_week_type():
     week_num = datetime.now().isocalendar()[1]
     return "Знаменник" if week_num % 2 != 0 else "Чисельник"
 
-# --- 3. РОЗКЛАД (БЕЗ ЗМІН) ---
+# --- 3. РОЗКЛАД (АГРО-25002б) ---
 SCHEDULE = {
     "Понеділок": {
         "Чисельник": "2. 10:10 — Сільськогосподарські машини лекція (к.7а, ауд. 102)\n3. 11:50 — Ботаніка лекція (к.1, ауд. 111)\n4. 13:30 — Ботаніка лекція (к.1, ауд. 111)",
@@ -60,8 +58,94 @@ SCHEDULE = {
     }
 }
 
-# --- 4. ХЕНДЛЕРИ ДЗ ТА АДМІНКИ (ПОВЕРНУТО) ---
+# --- 4. ХЕНДЛЕРИ ОНЛАЙН, ВИКЛАДАЧІ ТА ЛІНКИ ---
+@dp.message(F.text == "🌐 Онлайн заняття")
+async def show_online(message: types.Message):
+    week_type = get_week_type()
+    curr_day = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця", "Субота", "Неділя"][datetime.now().weekday()]
+    if datetime.now().weekday() > 4: return await message.answer("Вихідний! 😊")
 
+    TEACHERS_DATA = {
+        "ґрунтознавство": {
+            "Лекція": {"Чисельник": "Забалуєв Віктор Олексійович", "Знаменник": "Забалуєв Віктор Олексійович"},
+            "Практика": {"Чисельник": "Карабач Катерина Сергіївна", "Знаменник": "Карабач Катерина Сергіївна"}
+        },
+        "Ботаніка": {
+            "Лекція": {"Чисельник": "Меженська Людмила Олексіївна", "Знаменник": "Меженська Людмила Олексіївна"},
+            "Практика": {"Чисельник": "Меженська Людмила Олексіївна", "Знаменник": "Меженська Людмила Олексіївна"}
+        },
+        "Філософія": {
+            "Лекція": {"Чисельник": "Кичкирук Тетяна Василівна", "Знаменник": "Кичкирук Тетяна Василівна"},
+            "Практика": {"Чисельник": "Кичкирук Тетяна Василівна", "Знаменник": "Кичкирук Тетяна Василівна"}
+        },
+        "Сільськогосподарські машини": {
+            "Лекція": {"Чисельник": "Вечера Олег Миколайович", "Знаменник": "Вечера Олег Миколайович"},
+            "Практика": {"Чисельник": "Вечера Олег Миколайович", "Знаменник": "Вечера Олег Миколайович"}
+        },
+        "Агрометеорологія": {
+            "Лекція": {"Чисельник": "Скриник Олеся Анатаїсівна", "Знаменник": "Скриник Олеся Анатаїсівна"},
+            "Практика": {"Чисельник": "Завгородня С.В.", "Знаменник": "Завгородня С.В."}
+        },
+        "Агроекологія": {
+            "Лекція": {"Чисельник": "Міняйло Анатолій", "Знаменник": "Міняйло Анатолій"},
+            "Практика": {"Чисельник": "Сербенюк Ганна Анатоліївна", "Знаменник": "Сербенюк Ганна Анатоліївна"}
+        },
+        "Правова культура": {
+            "Лекція": {"Чисельник": "Олена Вікторівна Попова", "Знаменник": "Олена Вікторівна Попова"},
+            "Практика": {"Чисельник": "Панталієнко Тарас Петрович", "Знаменник": "Панталієнко Тарас Петрович"}
+        }
+    }
+
+    LINKS_DATA = {
+        "ґрунтознавство": {
+            "Лекція": {"Чисельник": "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFI0blFzekZkQmNxOH", "Знаменник": "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFI0blFzekZkQmNxOH"},
+            "Практика": {"Чисельник": "", "Знаменник": "https://us04web.zoom.us/j/78495547395?pwd=G7fd6KedJHhcfiSOfYlfW7Ca6l4Vk1.1"}
+        },
+        "Ботаніка": {
+            "Лекція": {"Чисельник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09", "Знаменник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09"},
+            "Практика": {"Чисельник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09", "Знаменник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09"}
+        },
+        "Правова культура": {
+            "Лекція": {"Чисельник": "https://meet.google.com/tro-apjn-qxa", "Знаменник": "https://meet.google.com/tro-apjn-qxa"},
+            "Практика": {"Чисельник": "https://meet.google.com/pqu-mkay-ovk", "Знаменник": "https://meet.google.com/pqu-mkay-ovk"}
+        },
+        "Філософія": {
+            "Лекція": {"Чисельник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1", "Знаменник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1"},
+            "Практика": {"Чисельник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1", "Знаменник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1"}
+        },
+        "Агрометеорологія": {
+            "Лекція": {"Чисельник": "https://nubip-edu-ua.zoom.us/j/9587441507?pwd=VW1GSVR0ejRzRzJ6aWp3OHhjeWphdz09", "Знаменник": "https://nubip-edu-ua.zoom.us/j/9587441507?pwd=VW1GSVR0ejRzRzJ6aWp3OHhjeWphdz09"},
+            "Практика": {"Чисельник": "https://meet.google.com/arv-dvtr-mhz", "Знаменник": "https://meet.google.com/arv-dvtr-mhz"}
+        },
+        "Агроекологія": {
+            "Лекція": {"Чисельник": "https://meet.google.com/gbg-yotb-kvx?hs=224", "Знаменник": ""},
+            "Практика": {"Чисельник": "https://us05web.zoom.us/j/88065987617?pwd=dHdwK3pOMFNiYTFJZHQwdzI5cE5kdz09", "Знаменник": ""}
+        },
+        "Сільськогосподарські машини": {
+            "Лекція": {"Чисельник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1", "Знаменник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1"},
+            "Практика": {"Чисельник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1", "Знаменник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1"}
+        }
+    }
+
+    day_data = SCHEDULE.get(curr_day, {})
+    res_text = f"🌐 **ОНЛАЙН РОЗКЛАД**\n📅 {curr_day} ({week_type})\n────────────────────\n"
+    kb = []
+    
+    lessons = day_data.get(week_type, "").split('\n')
+    for lesson in lessons:
+        if not lesson: continue
+        l_type = "Практика" if "практика" in lesson.lower() else "Лекція"
+        clean_name = re.sub(r'(?i)\s*(лекція|практика)', '', lesson).strip()
+        found_sub = next((s for s in TEACHERS_DATA if s.lower() in clean_name.lower()), None)
+        if found_sub:
+            teacher = TEACHERS_DATA[found_sub][l_type].get(week_type, "Не вказано")
+            link = LINKS_DATA.get(found_sub, {}).get(l_type, {}).get(week_type, "")
+            res_text += f"📘 **{clean_name}** ({l_type})\n👨‍🏫 {teacher}\n\n"
+            if link: kb.append([InlineKeyboardButton(text=f"🔗 {found_sub} ({l_type[0]}.)", url=link)])
+    
+    await message.answer(res_text, reply_markup=InlineKeyboardMarkup(inline_keyboard=kb) if kb else None, parse_mode="Markdown")
+
+# --- 5. ХЕНДЛЕРИ ДЗ ТА АДМІНКИ ---
 @dp.message(F.text == "📝 Домашнє завдання")
 async def show_hw(message: types.Message):
     conn = sqlite3.connect(DB_PATH)
@@ -109,21 +193,30 @@ async def save_hw(message: types.Message, state: FSMContext):
     await state.clear()
     await message.answer(f"✅ Оновлено!")
 
-# --- 5. ОНЛАЙН РОЗКЛАД (БЕЗ ЗМІН) ---
-@dp.message(F.text == "🌐 Онлайн заняття")
-async def show_online(message: types.Message):
-    # (Тут залишається твоя робоча логіка з TEACHERS_DATA та LINKS_DATA)
-    # ... скорочено для зручності, але в твоєму файлі все має бути повністю ...
-    pass # Встав сюди свою функцію show_online повністю
-
+# --- 6. ОСНОВНІ КОМАНДИ ---
 @dp.message(Command("start"))
 async def start(message: types.Message):
     is_admin = message.from_user.id in ADMINS
     kb = [[KeyboardButton(text="🏫 Очний розклад"), KeyboardButton(text="🌐 Онлайн заняття")],
           [KeyboardButton(text="📝 Домашнє завдання"), KeyboardButton(text="📅 Який тиждень?")]]
     if is_admin: kb.append([KeyboardButton(text="⚙️ Адмінка")])
-    await message.answer("Бот працює! ДЗ та Адмінка полагоджені. 🚀", 
+    await message.answer("Бот працює! Все відновлено та оновлено. 🚀", 
                          reply_markup=ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True))
+
+@dp.message(F.text == "🏫 Очний розклад")
+async def show_offline(message: types.Message):
+    week = get_week_type()
+    day_idx = datetime.now().weekday()
+    days = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця", "Субота", "Неділя"]
+    if day_idx > 4: return await message.answer("Вихідний! 😊")
+    day_data = SCHEDULE.get(days[day_idx], {})
+    res = f"🏫 **ОЧНИЙ РОЗКЛАД ({week})**\n📅 {days[day_idx]}\n\n"
+    res += day_data.get(week, "Занять немає")
+    await message.answer(res, parse_mode="Markdown")
+
+@dp.message(F.text == "📅 Який тиждень?")
+async def check_week(message: types.Message):
+    await message.answer(f"Зараз іде: **{get_week_type()}**", parse_mode="Markdown")
 
 async def main():
     init_db()
@@ -132,3 +225,4 @@ async def main():
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     asyncio.run(main())
+    
