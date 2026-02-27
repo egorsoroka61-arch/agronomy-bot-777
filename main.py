@@ -136,7 +136,7 @@ async def show_offline(message: types.Message):
     res = f"🏫 **ОЧНИЙ РОЗКЛАД ({week})**\n📅 {days[day_idx]}\n────────────────────\n"
     for lesson in lessons:
         if not lesson: continue
-        l_type = "ПРАКТИКА" if "практика" in lesson.lower() else "ЛЕКЦІЯ"
+        l_type = "Практика" if "практика" in lesson.lower() else "Лекція"
         clean = re.sub(r'(?i)\s*(лекція|практика)', '', lesson).strip()
         res += f"📘 {clean} — *{l_type}*\n"
     
@@ -236,3 +236,4 @@ async def main():
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     asyncio.run(main())
+
