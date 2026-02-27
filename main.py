@@ -10,12 +10,12 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
 
-# --- 1. НАЛАШТУВАННЯ ---
-API_TOKEN = os.getenv('BOT_TOKEN', '8641455876:AAFh4Nc-AodXASKtbcsKnrOwcO6-xsfdVcY')
+# --- 1. НАЛАШТУВАННЯ МУЛЬТИБОТА ---
+# Railway Variables: BOT_TOKENS = токен1,токен2...
+RAW_TOKENS = os.getenv('BOT_TOKENS', '8641455876:AAFh4Nc-AodXASKtbcsKnrOwcO6-xsfdVcY').split(',')
 ADMINS = [1604690472]
 DB_PATH = '/app/data/group_bot.db'
 
-bot = Bot(token=API_TOKEN)
 dp = Dispatcher()
 
 class AdminStates(StatesGroup):
@@ -41,8 +41,8 @@ SCHEDULE = {
         "Знаменник": "1. 08:30 — ґрунтознавство практика (к.2, ауд. 33,40)\n2. 10:10 — ґрунтознавство практика (к.2, ауд. 33,40)\n3. 11:50 — Ботаніка практика (к.1, ауд. 111)\n4. 13:30 — Ботаніка практика (к.1, ауд. 111)"
     },
     "Вівторок": {
-        "Чисельник": "2. 10:10 — Філософія лекція (к.4, ауд. 57к)\n3. 11:50 — Фізичне виховання\n4. 13:30 — Сільськогосподарські машини практика (к.7а, ауд. 103)",
-        "Знаменник": "2. 10:10 — Філософія лекція (к.4, ауд. 57к)\n3. 11:50 — Фізичне виховання\n4. 13:30 — Сільськогосподарські машини практика (к.7а, ауд. 103)"
+        "Чисельник": "2. 10:10 — Філософія семінар (к.4, ауд. 57к)\n3. 11:50 — Фізичне виховання\n4. 13:30 — Сільськогосподарські машини практика (к.7а, ауд. 103)",
+        "Знаменник": "2. 10:10 — Філософія семінар (к.4, ауд. 57к)\n3. 11:50 — Фізичне виховання\n4. 13:30 — Сільськогосподарські машини практика (к.7а, ауд. 103)"
     },
     "Середа": {
         "Чисельник": "2. 10:10 — ґрунтознавство лекція (к.2, ауд. 53)\n3. 11:50 — Ботаніка лекція (к.2, ауд. 15)\n4. 13:30 — Ботаніка лекція (к.2, ауд. 15)",
@@ -58,22 +58,20 @@ SCHEDULE = {
     }
 }
 
-# --- 4. ХЕНДЛЕРИ ОНЛАЙН, ВИКЛАДАЧІ ТА ЛІНКИ ---
-@dp.message(F.text == "🌐 Онлайн заняття")
-async def show_online(message: types.Message):
-    week_type = get_week_type()
-    curr_day = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця", "Субота", "Неділя"][datetime.now().weekday()]
-    if datetime.now().weekday() > 4: return await message.answer("Вихідний! 😊")
-
-    TEACHERS_DATA = {
-        "ґрунтознавство": {
-            "Лекція": {"Чисельник": "Забалуєв Віктор Олексійович", "Знаменник": "Забалуєв Віктор Олексійович"},
-            "Практика": {"Чисельник": "Карабач Катерина Сергіївна", "Знаменник": "Карабач Катерина Сергіївна"}
-        },
-        "Ботаніка": {
-            "Лекція": {"Чисельник": "Меженська Людмила Олексіївна", "Знаменник": "Меженська Людмила Олексіївна"},
-            "Практика": {"Чисельник": "Меженська Людмила Олексіївна", "Знаменник": "Меженська Людмила Олексіївна"}
-        },
+# --- 4. ДАНІ ВИКЛАДАЧІВ ТА ЛІНКІВ ---
+TEACHERS_DATA = {
+    "ґрунтознавство": {
+        "Лекція": {"Чисельник": "Забалуєв В.О.", "Знаменник": "Забалуєв В.О."},
+        "Практика": {"Чисельник": "Карабач К.С.", "Знаменник": "Карабач К.С."}
+    },
+    "Ботаніка": {
+        "Лекція": {"Чисельник": "Меженська Л.О.", "Знаменник": "Меженська Л.О."},
+        "Практика": {"Чисельник": "Меженська Л.О.", "Знаменник": "Меженська Л.О."}
+    },
+    "Правова культура": {
+        "Лекція": {"Чисельник": "Попова О.В.", "Знаменник": ""},
+        "Практика": {"Чисельник": "", "Знаменник": "Панталієнко Т.П."}
+     },
         "Філософія": {
             "Лекція": {"Чисельник": "Кичкирук Тетяна Василівна", "Знаменник": "Кичкирук Тетяна Василівна"},
             "Практика": {"Чисельник": "Кичкирук Тетяна Василівна", "Знаменник": "Кичкирук Тетяна Василівна"}
@@ -89,18 +87,14 @@ async def show_online(message: types.Message):
         "Агроекологія": {
             "Лекція": {"Чисельник": "Міняйло Анатолій", "Знаменник": "Міняйло Анатолій"},
             "Практика": {"Чисельник": "Сербенюк Ганна Анатоліївна", "Знаменник": "Сербенюк Ганна Анатоліївна"}
-        },
-        "Правова культура": {
-            "Лекція": {"Чисельник": "Олена Вікторівна Попова", "Знаменник": "Олена Вікторівна Попова"},
-            "Практика": {"Чисельник": "Панталієнко Тарас Петрович", "Знаменник": "Панталієнко Тарас Петрович"}
-        }
     }
+}
 
-    LINKS_DATA = {
-        "ґрунтознавство": {
-            "Лекція": {"Чисельник": "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFI0blFzekZkQmNxOH", "Знаменник": "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFI0blFzekZkQmNxOH"},
-            "Практика": {"Чисельник": "", "Знаменник": "https://us04web.zoom.us/j/78495547395?pwd=G7fd6KedJHhcfiSOfYlfW7Ca6l4Vk1.1"}
-        },
+LINKS_DATA = {
+    "ґрунтознавство": {
+        "Лекція": {"Чисельник": "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFI0blFzekZkQmNxOH", "Знаменник": "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFI0blFzekZkQmNxOH"},
+        "Практика": {"Чисельник": "", "Знаменник": "https://us04web.zoom.us/j/78495547395?pwd=G7fd6KedJHhcfiSOfYlfW7Ca6l4Vk1.1"}
+         },
         "Ботаніка": {
             "Лекція": {"Чисельник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09", "Знаменник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09"},
             "Практика": {"Чисельник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09", "Знаменник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09"}
@@ -124,28 +118,57 @@ async def show_online(message: types.Message):
         "Сільськогосподарські машини": {
             "Лекція": {"Чисельник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1", "Знаменник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1"},
             "Практика": {"Чисельник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1", "Знаменник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1"}
-        }
     }
+}
 
-    day_data = SCHEDULE.get(curr_day, {})
-    res_text = f"🌐 **ОНЛАЙН РОЗКЛАД**\n📅 {curr_day} ({week_type})\n────────────────────\n"
-    kb = []
+# --- 5. ЛОГІКА РОЗКЛАДІВ ---
+
+@dp.message(F.text == "🏫 Очний розклад")
+async def show_offline(message: types.Message):
+    week = get_week_type()
+    day_idx = datetime.now().weekday()
+    days = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця", "Субота", "Неділя"]
+    if day_idx > 4: return await message.answer("Вихідний! 😊")
     
+    day_data = SCHEDULE.get(days[day_idx], {})
+    lessons = day_data.get(week, "Занять немає").split('\n')
+    
+    res = f"🏫 **ОЧНИЙ РОЗКЛАД ({week})**\n📅 {days[day_idx]}\n────────────────────\n"
+    for lesson in lessons:
+        if not lesson: continue
+        l_type = "ПРАКТИКА" if "практика" in lesson.lower() else "ЛЕКЦІЯ"
+        clean = re.sub(r'(?i)\s*(лекція|практика)', '', lesson).strip()
+        res += f"📘 {clean} — *{l_type}*\n"
+    
+    await message.answer(res, parse_mode="Markdown")
+
+@dp.message(F.text == "🌐 Онлайн заняття")
+async def show_online(message: types.Message):
+    week_type = get_week_type()
+    day_idx = datetime.now().weekday()
+    days = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця", "Субота", "Неділя"]
+    if day_idx > 4: return await message.answer("Вихідний! 😊")
+    
+    day_data = SCHEDULE.get(days[day_idx], {})
     lessons = day_data.get(week_type, "").split('\n')
+    res_text = f"🌐 **ОНЛАЙН РОЗКЛАД**\n📅 {days[day_idx]} ({week_type})\n────────────────────\n"
+    kb = []
+
     for lesson in lessons:
         if not lesson: continue
         l_type = "Практика" if "практика" in lesson.lower() else "Лекція"
-        clean_name = re.sub(r'(?i)\s*(лекція|практика)', '', lesson).strip()
-        found_sub = next((s for s in TEACHERS_DATA if s.lower() in clean_name.lower()), None)
+        clean = re.sub(r'(?i)\s*(лекція|практика)', '', lesson).strip()
+        
+        found_sub = next((s for s in TEACHERS_DATA if s.lower() in clean.lower()), None)
         if found_sub:
             teacher = TEACHERS_DATA[found_sub][l_type].get(week_type, "Не вказано")
             link = LINKS_DATA.get(found_sub, {}).get(l_type, {}).get(week_type, "")
-            res_text += f"📘 **{clean_name}** ({l_type})\n👨‍🏫 {teacher}\n\n"
+            res_text += f"📘 **{clean}** ({l_type})\n👨‍🏫 {teacher}\n\n"
             if link: kb.append([InlineKeyboardButton(text=f"🔗 {found_sub} ({l_type[0]}.)", url=link)])
     
     await message.answer(res_text, reply_markup=InlineKeyboardMarkup(inline_keyboard=kb) if kb else None, parse_mode="Markdown")
 
-# --- 5. ХЕНДЛЕРИ ДЗ ТА АДМІНКИ ---
+# --- 6. ДЗ ТА АДМІНКА ---
 @dp.message(F.text == "📝 Домашнє завдання")
 async def show_hw(message: types.Message):
     conn = sqlite3.connect(DB_PATH)
@@ -168,7 +191,7 @@ async def admin_panel(message: types.Message):
 async def start_edit_hw(callback: types.CallbackQuery):
     subjects = ["ґрунтознавство", "Ботаніка", "Філософія", "Сільгосп машини", "Агрометеорологія", "Правова культура", "Агроекологія"]
     kb = [[InlineKeyboardButton(text=s, callback_data=f"edit_hw_{s}")] for s in subjects]
-    await callback.message.edit_text("Обери предмет для ДЗ:", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+    await callback.message.edit_text("Обери предмет:", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
 
 @dp.callback_query(F.data.startswith("edit_hw_"))
 async def get_subject_for_hw(callback: types.CallbackQuery, state: FSMContext):
@@ -184,35 +207,20 @@ async def save_hw(message: types.Message, state: FSMContext):
     sub = data['curr_sub']
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
-    if message.text == "-":
-        cursor.execute("DELETE FROM homework WHERE subject = ?", (sub,))
-    else:
-        cursor.execute("INSERT OR REPLACE INTO homework VALUES (?, ?)", (sub, message.text))
-    conn.commit()
-    conn.close()
-    await state.clear()
-    await message.answer(f"✅ Оновлено!")
+    if message.text == "-": cursor.execute("DELETE FROM homework WHERE subject = ?", (sub,))
+    else: cursor.execute("INSERT OR REPLACE INTO homework VALUES (?, ?)", (sub, message.text))
+    conn.commit(); conn.close()
+    await state.clear(); await message.answer(f"✅ Оновлено!")
 
-# --- 6. ОСНОВНІ КОМАНДИ ---
+# --- 7. ЗАПУСК МУЛЬТИБОТА ---
 @dp.message(Command("start"))
 async def start(message: types.Message):
     is_admin = message.from_user.id in ADMINS
     kb = [[KeyboardButton(text="🏫 Очний розклад"), KeyboardButton(text="🌐 Онлайн заняття")],
           [KeyboardButton(text="📝 Домашнє завдання"), KeyboardButton(text="📅 Який тиждень?")]]
     if is_admin: kb.append([KeyboardButton(text="⚙️ Адмінка")])
-    await message.answer("Бот працює! Все відновлено та оновлено. 🚀", 
+    await message.answer("Бот запущений! Режим мультибота та розширений розклад активовані. 🚀", 
                          reply_markup=ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True))
-
-@dp.message(F.text == "🏫 Очний розклад")
-async def show_offline(message: types.Message):
-    week = get_week_type()
-    day_idx = datetime.now().weekday()
-    days = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця", "Субота", "Неділя"]
-    if day_idx > 4: return await message.answer("Вихідний! 😊")
-    day_data = SCHEDULE.get(days[day_idx], {})
-    res = f"🏫 **ОЧНИЙ РОЗКЛАД ({week})**\n📅 {days[day_idx]}\n\n"
-    res += day_data.get(week, "Занять немає")
-    await message.answer(res, parse_mode="Markdown")
 
 @dp.message(F.text == "📅 Який тиждень?")
 async def check_week(message: types.Message):
@@ -220,11 +228,11 @@ async def check_week(message: types.Message):
 
 async def main():
     init_db()
-    await dp.start_polling(bot)
+    tokens = [t.strip() for t in RAW_TOKENS if t.strip()]
+    bots = [Bot(token=t) for t in tokens]
+    logging.info(f"Запущено ботів: {len(bots)}")
+    await dp.start_polling(*bots)
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     asyncio.run(main())
-    
-
-
