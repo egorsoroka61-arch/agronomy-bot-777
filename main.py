@@ -12,7 +12,7 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeybo
 
 # --- 1. НАЛАШТУВАННЯ ---
 API_TOKEN = os.getenv('BOT_TOKEN', '8641455876:AAFh4Nc-AodXASKtbcsKnrOwcO6-xsfdVcY')
-ADMINS = [1604690472] 
+ADMINS = [1604690472]
 DB_PATH = '/app/data/group_bot.db'
 
 bot = Bot(token=API_TOKEN)
@@ -44,7 +44,7 @@ def get_week_type():
     week_num = datetime.now().isocalendar()[1]
     return "Знаменник" if week_num % 2 != 0 else "Чисельник"
 
-# --- 3. РОЗКЛАД ТА ВИКЛАДАЧІ (АГРО-25002б) ---
+# --- 3. РОЗКЛАД ТА ВИКЛАДАЧІ (БЕЗ ЗМІН У ТЕКСТІ) ---
 SCHEDULE = {
     "Понеділок": {
         "Чисельник": "2. 10:10 — Сільськогосподарські машини практика (к.7а, ауд. 102)\n3. 11:50 — Ботаніка практика (к.1, ауд. 111)\n4. 13:30 — Ботаніка практика (к.1, ауд. 111)",
@@ -78,58 +78,61 @@ TEACHERS_DATA = {
         "Практика": {"Чисельник": "Меженська Л.О.", "Знаменник": "Меженська Л.О."}
     },
     "Правова культура": {
-        "Лекція": {"Чисельник": "Попова О.В.", "Знаменник": ""},
-        "Практика": {"Чисельник": "", "Знаменник": "Панталієнко Т.П."}
-     },
-        "Філософія": {
-            "Лекція": {"Чисельник": "Кичкирук Тетяна Василівна", "Знаменник": "Кичкирук Тетяна Василівна"},
-            "Практика": {"Чисельник": "Кичкирук Тетяна Василівна", "Знаменник": "Кичкирук Тетяна Василівна"}
-        },
-        "Сільськогосподарські машини": {
-            "Лекція": {"Чисельник": "Вечера Олег Миколайович", "Знаменник": "Вечера Олег Миколайович"},
-            "Практика": {"Чисельник": "Вечера Олег Миколайович", "Знаменник": "Вечера Олег Миколайович"}
-        },
-        "Агрометеорологія": {
-            "Лекція": {"Чисельник": "Скриник Олеся Анатаїсівна", "Знаменник": "Скриник Олеся Анатаїсівна"},
-            "Практика": {"Чисельник": "Завгородня С.В.", "Знаменник": "Завгородня С.В."}
-        },
-        "Агроекологія": {
-            "Лекція": {"Чисельник": "Міняйло Анатолій", "Знаменник": "Міняйло Анатолій"},
-            "Практика": {"Чисельник": "Сербенюк Ганна Анатоліївна", "Знаменник": "Сербенюк Ганна Анатоліївна"}
+        "Лекція": {"Чисельник": "Попова О.В.", "Знаменник": "Попова О.В."},
+        "Практика": {"Чисельник": "Панталієнко Т.П.", "Знаменник": "Панталієнко Т.П."}
+    },
+    "Філософія": {
+        "Лекція": {"Чисельник": "Кичкирук Т.В.", "Знаменник": "Кичкирук Т.В."},
+        "Практика": {"Чисельник": "Кичкирук Т.В.", "Знаменник": "Кичкирук Т.В."},
+        "Семінар": {"Чисельник": "Кичкирук Т.В.", "Знаменник": "Кичкирук Т.В."}
+    },
+    "Сільськогосподарські машини": {
+        "Лекція": {"Чисельник": "Вечера О.М.", "Знаменник": "Вечера О.М."},
+        "Практика": {"Чисельник": "Вечера О.М.", "Знаменник": "Вечера О.М."}
+    },
+    "Агрометеорологія": {
+        "Лекція": {"Чисельник": "Скриник О.А.", "Знаменник": "Скриник О.А."},
+        "Практика": {"Чисельник": "Завгородня С.В.", "Знаменник": "Завгородня С.В."}
+    },
+    "Агроекологія": {
+        "Лекція": {"Чисельник": "Міняйло А.", "Знаменник": "Міняйло А."},
+        "Практика": {"Чисельник": "Сербенюк Г.А.", "Знаменник": "Сербенюк Г.А."}
+    }
 }
 
 ONLINE_LINKS = {
     "ґрунтознавство": {
         "Лекція": {"Чисельник": "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFI0blFzekZkQmNxOH", "Знаменник": "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFI0blFzekZkQmNxOH"},
         "Практика": {"Чисельник": "", "Знаменник": "https://us04web.zoom.us/j/78495547395?pwd=G7fd6KedJHhcfiSOfYlfW7Ca6l4Vk1.1"}
-         },
-        "Ботаніка": {
-            "Лекція": {"Чисельник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09", "Знаменник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09"},
-            "Практика": {"Чисельник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09", "Знаменник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09"}
-        },
-        "Правова культура": {
-            "Лекція": {"Чисельник": "https://meet.google.com/tro-apjn-qxa", "Знаменник": "https://meet.google.com/tro-apjn-qxa"},
-            "Практика": {"Чисельник": "https://meet.google.com/pqu-mkay-ovk", "Знаменник": "https://meet.google.com/pqu-mkay-ovk"}
-        },
-        "Філософія": {
-            "Лекція": {"Чисельник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1", "Знаменник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1"},
-            "Практика": {"Чисельник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1", "Знаменник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1"}
-        },
-        "Агрометеорологія": {
-            "Лекція": {"Чисельник": "https://nubip-edu-ua.zoom.us/j/9587441507?pwd=VW1GSVR0ejRzRzJ6aWp3OHhjeWphdz09", "Знаменник": "https://nubip-edu-ua.zoom.us/j/9587441507?pwd=VW1GSVR0ejRzRzJ6aWp3OHhjeWphdz09"},
-            "Практика": {"Чисельник": "https://meet.google.com/arv-dvtr-mhz", "Знаменник": "https://meet.google.com/arv-dvtr-mhz"}
-        },
-        "Агроекологія": {
-            "Лекція": {"Чисельник": "https://meet.google.com/gbg-yotb-kvx?hs=224", "Знаменник": ""},
-            "Практика": {"Чисельник": "https://us05web.zoom.us/j/88065987617?pwd=dHdwK3pOMFNiYTFJZHQwdzI5cE5kdz09", "Знаменник": ""}
-        },
-        "Сільськогосподарські машини": {
-            "Лекція": {"Чисельник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1", "Знаменник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1"},
-            "Практика": {"Чисельник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1", "Знаменник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1"}
-
+    },
+    "Ботаніка": {
+        "Лекція": {"Чисельник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09", "Знаменник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09"},
+        "Практика": {"Чисельник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09", "Знаменник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09"}
+    },
+    "Правова культура": {
+        "Лекція": {"Чисельник": "https://meet.google.com/tro-apjn-qxa", "Знаменник": "https://meet.google.com/tro-apjn-qxa"},
+        "Практика": {"Чисельник": "https://meet.google.com/pqu-mkay-ovk", "Знаменник": "https://meet.google.com/pqu-mkay-ovk"}
+    },
+    "Філософія": {
+        "Лекція": {"Чисельник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1", "Знаменник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1"},
+        "Практика": {"Чисельник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1", "Знаменник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1"},
+        "Семінар": {"Чисельник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1", "Знаменник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1"}
+    },
+    "Агрометеорологія": {
+        "Лекція": {"Чисельник": "https://nubip-edu-ua.zoom.us/j/9587441507?pwd=VW1GSVR0ejRzRzJ6aWp3OHhjeWphdz09", "Знаменник": "https://nubip-edu-ua.zoom.us/j/9587441507?pwd=VW1GSVR0ejRzRzJ6aWp3OHhjeWphdz09"},
+        "Практика": {"Чисельник": "https://meet.google.com/arv-dvtr-mhz", "Знаменник": "https://meet.google.com/arv-dvtr-mhz"}
+    },
+    "Агроекологія": {
+        "Лекція": {"Чисельник": "https://meet.google.com/gbg-yotb-kvx?hs=224", "Знаменник": ""},
+        "Практика": {"Чисельник": "https://us05web.zoom.us/j/88065987617?pwd=dHdwK3pOMFNiYTFJZHQwdzI5cE5kdz09", "Знаменник": ""}
+    },
+    "Сільськогосподарські машини": {
+        "Лекція": {"Чисельник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1", "Знаменник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1"},
+        "Практика": {"Чисельник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1", "Знаменник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1"}
+    }
 }
 
-# --- 4. ОСНОВНІ ХЕНДЛЕРИ РОЗКЛАДУ ---
+# --- 4. ХЕНДЛЕРИ РОЗКЛАДУ ---
 
 @dp.message(F.text == "🏫 Очний розклад")
 async def show_offline(message: types.Message):
@@ -149,7 +152,7 @@ async def show_offline(message: types.Message):
         teacher = "Не вказано"
         for key in TEACHERS_DATA:
             if key.lower() in clean.lower():
-                teacher = TEACHERS_DATA[key].get(l_type, "Не вказано")
+                teacher = TEACHERS_DATA[key].get(l_type, {}).get(week, "Не вказано")
                 break
         res += f"📘 **{clean}** — *{l_type.upper()}*\n👨‍🏫 {teacher}\n\n"
     await message.answer(res, parse_mode="Markdown")
@@ -170,50 +173,48 @@ async def show_online(message: types.Message):
         elif "семінар" in lesson.lower(): l_type = "Семінар"
         
         clean = re.sub(r'(?i)\s*(лекція|практика|семінар)', '', lesson).strip()
-        teacher = "Не вказано"
-        link = ""
+        teacher, link = "Не вказано", ""
         for key in TEACHERS_DATA:
             if key.lower() in clean.lower():
-                teacher = TEACHERS_DATA[key].get(l_type, "Не вказано")
-                link = ONLINE_LINKS.get(key, {}).get(l_type, "")
+                teacher = TEACHERS_DATA[key].get(l_type, {}).get(week, "Не вказано")
+                link = ONLINE_LINKS.get(key, {}).get(l_type, {}).get(week, "")
                 break
         res += f"📘 **{clean}** ({l_type})\n👨‍🏫 {teacher}\n\n"
         if link: kb.append([InlineKeyboardButton(text=f"🔗 {clean[:15]}...", url=link)])
     await message.answer(res, reply_markup=InlineKeyboardMarkup(inline_keyboard=kb) if kb else None, parse_mode="Markdown")
 
-# --- 5. ДИНАМІКА: "ЩО ЗАРАЗ?" ---
+# --- 5. ДИНАМІКА ---
 
 @dp.message(F.text == "🔎 Що зараз?")
 async def what_is_now(message: types.Message):
     now = datetime.now().time()
     week = get_week_type()
-    day = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця", "Субота", "Неділя"][datetime.now().weekday()]
-    if datetime.now().weekday() > 4: return await message.answer("Вихідний! 😊")
+    day_name = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця", "Субота", "Неділя"][datetime.now().weekday()]
+    if datetime.now().weekday() > 4: return await message.answer("Вихідний! Відпочивайте. 😊")
 
-    day_data = SCHEDULE.get(day, {}).get(week, "")
+    day_data = SCHEDULE.get(day_name, {}).get(week, "")
     curr_num = next((num for s, e, num in LESSON_TIMES if s <= now <= e), None)
     next_num = next((num for s, e, num in LESSON_TIMES if now < s), None)
 
-    res = f"🕒 **Зараз: {now.strftime('%H:%M')}**\n"
-    found_c = next((l for l in day_data.split('\n') if l.startswith(f"{curr_num}.")), None)
-    found_n = next((l for l in day_data.split('\n') if l.startswith(f"{next_num}.")), None)
+    found_c = next((l for l in day_data.split('\n') if l.strip().startswith(f"{curr_num}.")), None) if curr_num else None
+    found_n = next((l for l in day_data.split('\n') if l.strip().startswith(f"{next_num}.")), None) if next_num else None
 
+    res = f"🕒 **Зараз: {now.strftime('%H:%M')}**\n\n"
     res += f"📘 **Йде пара:**\n{found_c if found_c else 'Зараз перерва або пар немає.'}\n\n"
     res += f"⏭ **Наступна пара:**\n{found_n if found_n else 'На сьогодні все!'}"
     await message.answer(res, parse_mode="Markdown")
 
-# --- 6. АДМІНКА ТА ФІДБЕК ---
+# --- 6. ФІДБЕК ТА АДМІНКА ---
 
 @dp.message(F.text == "📢 Повідомити про зміни")
 async def report_start(message: types.Message, state: FSMContext):
     await state.set_state(States.waiting_for_report)
-    await message.answer("Напишіть про зміну в розкладі. Я передам це адміну.")
+    await message.answer("Напишіть про зміну. Я передам це адміну.")
 
 @dp.message(States.waiting_for_report)
 async def report_send(message: types.Message, state: FSMContext):
-    user = message.from_user
     for adm in ADMINS:
-        await bot.send_message(adm, f"⚠️ **ЗМІНА!**\nВід: {user.full_name} (@{user.username})\nТекст: {message.text}")
+        await bot.send_message(adm, f"⚠️ **ЗМІНА!**\nВід: {message.from_user.full_name}\nТекст: {message.text}")
     await state.clear()
     await message.answer("Дякую, адмін отримав повідомлення! ✅")
 
@@ -233,20 +234,10 @@ async def diag(cb: types.CallbackQuery):
         rep += "───────────────\n"
     await cb.message.answer(rep, parse_mode="Markdown"); await cb.answer()
 
-# --- 7. ДОМАШНЄ ЗАВДАННЯ ---
-
-@dp.message(F.text == "📝 Домашнє завдання")
-async def show_hw(message: types.Message):
-    conn = sqlite3.connect(DB_PATH); cur = conn.cursor()
-    cur.execute("SELECT * FROM homework"); hws = cur.fetchall(); conn.close()
-    if not hws: return await message.answer("Завдань немає! 🌴")
-    res = "📝 **АКТУАЛЬНЕ ДЗ:**\n\n"
-    for s, t in hws: res += f"🔹 **{s}**:\n{t}\n\n"
-    await message.answer(res, parse_mode="Markdown")
-
 @dp.callback_query(F.data == "admin_edit_hw")
 async def edit_hw(cb: types.CallbackQuery):
-    kb = [[InlineKeyboardButton(text=s, callback_data=f"edit_hw_{s}")] for s in TEACHERS_DATA.keys()]
+    subjects = ["ґрунтознавство", "Ботаніка", "Філософія", "Сільгосп машини", "Агрометеорологія", "Правова культура", "Агроекологія"]
+    kb = [[InlineKeyboardButton(text=s, callback_data=f"edit_hw_{s}")] for s in subjects]
     await cb.message.edit_text("Оберіть предмет:", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
 
 @dp.callback_query(F.data.startswith("edit_hw_"))
@@ -262,7 +253,16 @@ async def save_hw(message: types.Message, state: FSMContext):
     cur.execute("INSERT OR REPLACE INTO homework VALUES (?, ?)", (sub, message.text))
     conn.commit(); conn.close(); await state.clear(); await message.answer("✅ Оновлено!")
 
-# --- 8. ЗАПУСК ---
+@dp.message(F.text == "📝 Домашнє завдання")
+async def show_hw(message: types.Message):
+    conn = sqlite3.connect(DB_PATH); cur = conn.cursor()
+    cur.execute("SELECT * FROM homework"); hws = cur.fetchall(); conn.close()
+    if not hws: return await message.answer("Завдань немає! 🌴")
+    res = "📝 **АКТУАЛЬНЕ ДЗ:**\n\n"
+    for s, t in hws: res += f"🔹 **{s}**:\n{t}\n\n"
+    await message.answer(res, parse_mode="Markdown")
+
+# --- 7. СТАРТ ---
 
 @dp.message(Command("start"))
 async def start_cmd(message: types.Message):
