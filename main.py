@@ -34,7 +34,7 @@ def get_week_type():
     week_num = datetime.now().isocalendar()[1]
     return "Знаменник" if week_num % 2 != 0 else "Чисельник"
 
-# --- 3. РОЗКЛАД ТА РОЗШИРЕНІ ДАНІ ВИКЛАДАЧІВ ---
+# --- 3. РОЗКЛАД ТА РОЗШИРЕНІ ДАНІ ВИКЛАДАЧІВ (БЕЗ ЗМІН) ---
 SCHEDULE = {
     "Понеділок": {
         "Чисельник": "2. 10:10 — Сільськогосподарські машини практика (к.7а, ауд. 102)\n3. 11:50 — Ботаніка практика (к.1, ауд. 111)\n4. 13:30 — Ботаніка практика (к.1, ауд. 111)",
@@ -58,7 +58,6 @@ SCHEDULE = {
     }
 }
 
-# Повертаємо поділ на типи занять та тижні
 TEACHERS_DATA = {
     "ґрунтознавство": {
         "Лекція": {"Чисельник": "Забалуєв В.О.", "Знаменник": "Забалуєв В.О."},
@@ -71,23 +70,23 @@ TEACHERS_DATA = {
     "Правова культура": {
         "Лекція": {"Чисельник": "Попова О.В.", "Знаменник": ""},
         "Практика": {"Чисельник": "", "Знаменник": "Панталієнко Т.П."}
-     },
-        "Філософія": {
-            "Лекція": {"Чисельник": "Кичкирук Тетяна Василівна", "Знаменник": "Кичкирук Тетяна Василівна"},
-            "Практика": {"Чисельник": "Кичкирук Тетяна Василівна", "Знаменник": "Кичкирук Тетяна Василівна"}
-        },
-        "Сільськогосподарські машини": {
-            "Лекція": {"Чисельник": "Вечера Олег Миколайович", "Знаменник": "Вечера Олег Миколайович"},
-            "Практика": {"Чисельник": "Вечера Олег Миколайович", "Знаменник": "Вечера Олег Миколайович"}
-        },
-        "Агрометеорологія": {
-            "Лекція": {"Чисельник": "Скриник Олеся Анатаїсівна", "Знаменник": "Скриник Олеся Анатаїсівна"},
-            "Практика": {"Чисельник": "Завгородня С.В.", "Знаменник": "Завгородня С.В."}
-        },
-        "Агроекологія": {
-            "Лекція": {"Чисельник": "Міняйло Анатолій", "Знаменник": "Міняйло Анатолій"},
-            "Практика": {"Чисельник": "Сербенюк Ганна Анатоліївна", "Знаменник": "Сербенюк Ганна Анатоліївна"}
-
+    },
+    "Філософія": {
+        "Лекція": {"Чисельник": "Кичкирук Т.В.", "Знаменник": "Кичкирук Т.В."},
+        "Практика": {"Чисельник": "Кичкирук Т.В.", "Знаменник": "Кичкирук Т.В."},
+        "Семінар": {"Чисельник": "Кичкирук Т.В.", "Знаменник": "Кичкирук Т.В."}
+    },
+    "Сільськогосподарські машини": {
+        "Лекція": {"Чисельник": "Вечера О.М.", "Знаменник": "Вечера О.М."},
+        "Практика": {"Чисельник": "Вечера О.М.", "Знаменник": "Вечера О.М."}
+    },
+    "Агрометеорологія": {
+        "Лекція": {"Чисельник": "Скриник О.А.", "Знаменник": "Скриник О.А."},
+        "Практика": {"Чисельник": "Завгородня С.В.", "Знаменник": "Завгородня С.В."}
+    },
+    "Агроекологія": {
+        "Лекція": {"Чисельник": "Міняйло А.", "Знаменник": "Міняйло А."},
+        "Практика": {"Чисельник": "Сербенюк Г.А.", "Знаменник": "Сербенюк Г.А."}
     }
 }
 
@@ -95,31 +94,32 @@ ONLINE_LINKS = {
     "ґрунтознавство": {
         "Лекція": {"Чисельник": "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFI0blFzekZkQmNxOH", "Знаменник": "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFI0blFzekZkQmNxOH"},
         "Практика": {"Чисельник": "", "Знаменник": "https://us04web.zoom.us/j/78495547395?pwd=G7fd6KedJHhcfiSOfYlfW7Ca6l4Vk1.1"}
-         },
-        "Ботаніка": {
-            "Лекція": {"Чисельник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09", "Знаменник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09"},
-            "Практика": {"Чисельник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09", "Знаменник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09"}
-        },
-        "Правова культура": {
-            "Лекція": {"Чисельник": "https://meet.google.com/tro-apjn-qxa", "Знаменник": "https://meet.google.com/tro-apjn-qxa"},
-            "Практика": {"Чисельник": "https://meet.google.com/pqu-mkay-ovk", "Знаменник": "https://meet.google.com/pqu-mkay-ovk"}
-        },
-        "Філософія": {
-            "Лекція": {"Чисельник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1", "Знаменник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1"},
-            "Практика": {"Чисельник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1", "Знаменник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1"}
-        },
-        "Агрометеорологія": {
-            "Лекція": {"Чисельник": "https://nubip-edu-ua.zoom.us/j/9587441507?pwd=VW1GSVR0ejRzRzJ6aWp3OHhjeWphdz09", "Знаменник": "https://nubip-edu-ua.zoom.us/j/9587441507?pwd=VW1GSVR0ejRzRzJ6aWp3OHhjeWphdz09"},
-            "Практика": {"Чисельник": "https://meet.google.com/arv-dvtr-mhz", "Знаменник": "https://meet.google.com/arv-dvtr-mhz"}
-        },
-        "Агроекологія": {
-            "Лекція": {"Чисельник": "https://meet.google.com/gbg-yotb-kvx?hs=224", "Знаменник": ""},
-            "Практика": {"Чисельник": "https://us05web.zoom.us/j/88065987617?pwd=dHdwK3pOMFNiYTFJZHQwdzI5cE5kdz09", "Знаменник": ""}
-        },
-        "Сільськогосподарські машини": {
-            "Лекція": {"Чисельник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1", "Знаменник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1"},
-            "Практика": {"Чисельник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1", "Знаменник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1"}
-
+    },
+    "Ботаніка": {
+        "Лекція": {"Чисельник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09", "Знаменник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09"},
+        "Практика": {"Чисельник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09", "Знаменник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09"}
+    },
+    "Правова культура": {
+        "Лекція": {"Чисельник": "https://meet.google.com/tro-apjn-qxa", "Знаменник": "https://meet.google.com/tro-apjn-qxa"},
+        "Практика": {"Чисельник": "https://meet.google.com/pqu-mkay-ovk", "Знаменник": "https://meet.google.com/pqu-mkay-ovk"}
+    },
+    "Філософія": {
+        "Лекція": {"Чисельник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1", "Знаменник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1"},
+        "Практика": {"Чисельник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1", "Знаменник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1"},
+        "Семінар": {"Чисельник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1", "Знаменник": "https://us04web.zoom.us/j/71119670230?pwd=U26kO6oupnE0iIjZFQiyIFC0doO7g2.1"}
+    },
+    "Агрометеорологія": {
+        "Лекція": {"Чисельник": "https://nubip-edu-ua.zoom.us/j/9587441507?pwd=VW1GSVR0ejRzRzJ6aWp3OHhjeWphdz09", "Знаменник": "https://nubip-edu-ua.zoom.us/j/9587441507?pwd=VW1GSVR0ejRzRzJ6aWp3OHhjeWphdz09"},
+        "Практика": {"Чисельник": "https://meet.google.com/arv-dvtr-mhz", "Знаменник": "https://meet.google.com/arv-dvtr-mhz"}
+    },
+    "Агроекологія": {
+        "Лекція": {"Чисельник": "https://meet.google.com/gbg-yotb-kvx?hs=224", "Знаменник": ""},
+        "Практика": {"https://us05web.zoom.us/j/88065987617?pwd=dHdwK3pOMFNiYTFJZHQwdzI5cE5kdz09"}
+    },
+    "Сільськогосподарські машини": {
+        "Лекція": {"Чисельник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1", "Знаменник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1"},
+        "Практика": {"Чисельник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1", "Знаменник": "https://us04web.zoom.us/j/3572859845?pwd=dCbsuQi0zFa4LZFtcQYPP92FrTBcF4.1"}
+    }
 }
 
 # --- 4. АДМІНСЬКА ДІАГНОСТИКА ---
@@ -147,16 +147,21 @@ async def show_online(message: types.Message):
     
     for lesson in day_data.split('\n'):
         if not lesson: continue
-        l_type = "Практика" if "практика" in lesson.lower() else "Лекція"
-        clean = re.sub(r'(?i)\s*(лекція|практика)', '', lesson).strip()
+        # Визначаємо тип заняття для пошуку в словниках
+        l_type = "Практика"
+        if "лекція" in lesson.lower(): l_type = "Лекція"
+        elif "семінар" in lesson.lower(): l_type = "Семінар"
+        
+        clean = re.sub(r'(?i)\s*(лекція|практика|семінар)', '', lesson).strip()
         
         teacher = "Не вказано"
         link = ""
         
         for key in TEACHERS_DATA:
             if key.lower() in clean.lower():
-                teacher = TEACHERS_DATA[key][l_type].get(week, "Не вказано")
-                link = ONLINE_LINKS.get(key, "")
+                # Виправляємо логіку отримання викладача та посилання
+                teacher = TEACHERS_DATA[key].get(l_type, {}).get(week, "Не вказано")
+                link = ONLINE_LINKS.get(key, {}).get(l_type, {}).get(week, "")
                 break
         
         res += f"📘 **{clean}** ({l_type})\n👨‍🏫 {teacher}\n\n"
@@ -175,8 +180,11 @@ async def show_offline(message: types.Message):
     res = f"🏫 **ОЧНИЙ РОЗКЛАД ({week})**\n📅 {day}\n────────────────────\n"
     for l in lessons:
         if not l or "немає" in l: continue
-        tp = "ПРАКТИКА" if "практика" in l.lower() else "ЛЕКЦІЯ"
-        cl = re.sub(r'(?i)\s*(лекція|практика)', '', l).strip()
+        tp = "ПРАКТИКА"
+        if "лекція" in l.lower(): tp = "ЛЕКЦІЯ"
+        elif "семінар" in l.lower(): tp = "СЕМІНАР"
+        
+        cl = re.sub(r'(?i)\s*(лекція|практика|семінар)', '', l).strip()
         res += f"📘 {cl} — *{tp}*\n"
     await message.answer(res, parse_mode="Markdown")
 
@@ -191,7 +199,7 @@ async def start(message: types.Message):
     if is_admin:
         kb.append([KeyboardButton(text="🔍 Повна діагностика"), KeyboardButton(text="⚙️ Адмінка")])
     
-    await message.answer("Бот 2-ї групи оновлений! Поділ викладачів повернуто. 🚀", reply_markup=ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True))
+    await message.answer("Бот 2-ї групи оновлений! Поділ викладачів та лінків виправлено. 🚀", reply_markup=ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True))
 
 @dp.message(F.text == "📅 Який тиждень?")
 async def check_week(message: types.Message):
