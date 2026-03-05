@@ -30,8 +30,9 @@ LESSON_TIMES = [
 class States(StatesGroup):
     waiting_for_hw_text = State()
     waiting_for_report = State()
-    waiting_for_broadcast = State()  # Нове: текст розсилки
-    waiting_for_ban_id = State()     # Нове: ID для бану
+    waiting_for_broadcast = State() 
+    waiting_for_ban_id = State()    
+    waiting_for_unban_id = State() # Нове: розбан
 
 # --- 2. БАЗА ДАНИХ ТА ТИЖДЕНЬ ---
 def init_db():
@@ -39,7 +40,6 @@ def init_db():
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute('CREATE TABLE IF NOT EXISTS homework (subject TEXT PRIMARY KEY, task TEXT)')
-    # Нові таблиці для адмін-функцій
     cursor.execute('CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, name TEXT)')
     cursor.execute('CREATE TABLE IF NOT EXISTS banned (user_id INTEGER PRIMARY KEY)')
     cursor.execute('CREATE TABLE IF NOT EXISTS roll_call (user_id INTEGER PRIMARY KEY, name TEXT)')
@@ -50,7 +50,7 @@ def get_week_type():
     week_num = datetime.now().isocalendar()[1]
     return "Знаменник" if week_num % 2 != 0 else "Чисельник"
 
-# --- 3. ДАНІ (БЕЗ ЗМІН) ---
+# --- 3. ДАНІ РОЗКЛАДУ (БЕЗ ЗМІН) ---
 SCHEDULE = {
     "Понеділок": {
         "Чисельник": "2. 10:10 — Сільськогосподарські машини практика (к.7а, ауд. 102)\n3. 11:50 — Ботаніка практика (к.1, ауд. 111)\n4. 13:30 — Ботаніка практика (к.1, ауд. 111)",
@@ -233,7 +233,10 @@ async def admin_panel(message: types.Message):
         [InlineKeyboardButton(text="📝 Редагувати ДЗ", callback_data="admin_edit_hw")],
         [InlineKeyboardButton(text="📢 Розсилка групі", callback_data="admin_broadcast")],
         [InlineKeyboardButton(text="🙋‍♂️ Почати перекличку", callback_data="admin_start_roll")],
-        [InlineKeyboardButton(text="🚫 Бан користувача", callback_data="admin_ban")],
+        [InlineKeyboardButton(text="📊 Присутні", callback_data="admin_show_roll"),
+         InlineKeyboardButton(text="👥 Список студентів", callback_data="admin_list_users")],
+        [InlineKeyboardButton(text="🚫 Бан", callback_data="admin_ban"), 
+         InlineKeyboardButton(text="🔓 Розбан", callback_data="admin_unban")],
         [InlineKeyboardButton(text="🧪 Діагностика", callback_data="admin_diag")]
     ]
     await message.answer("⚙️ ПАНЕЛЬ КЕРУВАННЯ", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
@@ -250,59 +253,81 @@ async def broadcast_send_msg(message: types.Message, state: FSMContext):
     conn = sqlite3.connect(DB_PATH)
     users = conn.execute('SELECT user_id FROM users').fetchall()
     conn.close()
-    
     count = 0
     for user in users:
         try:
             await bot.send_message(user[0], f"📢 **ВАЖЛИВЕ ОГОЛОШЕННЯ:**\n\n{message.text}")
             count += 1
         except: continue
-    
     await message.answer(f"✅ Відправлено {count} студентам.")
     await state.clear()
 
-# 2. Бан (із захистом адмінів)
+# 2. Бан / Розбан
 @dp.callback_query(F.data == "admin_ban")
 async def ban_start_cb(cb: types.CallbackQuery, state: FSMContext):
-    await cb.message.answer("Введіть Telegram ID студента для блокування:")
+    await cb.message.answer("Введіть Telegram ID для блокування:")
     await state.set_state(States.waiting_for_ban_id)
     await cb.answer()
 
 @dp.message(States.waiting_for_ban_id)
-async def ban_process_msg(message: types.Message, state: FSMContext):
+async def ban_process(message: types.Message, state: FSMContext):
     if not message.text.isdigit(): return await message.answer("Введіть коректне ID.")
-    target_id = int(message.text)
-    
-    if target_id in ADMINS:
-        await message.answer("❌ Помилка: Ви не можете забанити адміністратора!")
-    else:
-        conn = sqlite3.connect(DB_PATH)
-        conn.execute('INSERT OR IGNORE INTO banned VALUES (?)', (target_id,))
-        conn.commit(); conn.close()
-        await message.answer(f"✅ Користувача {target_id} заблоковано.")
-    await state.clear()
+    tid = int(message.text)
+    if tid in ADMINS: return await message.answer("❌ Неможливо забанити адміна.")
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute('INSERT OR IGNORE INTO banned VALUES (?)', (tid,))
+    conn.commit(); conn.close()
+    await message.answer(f"✅ ID {tid} заблоковано."); await state.clear()
 
-# 3. Перекличка
+@dp.callback_query(F.data == "admin_unban")
+async def unban_start_cb(cb: types.CallbackQuery, state: FSMContext):
+    await cb.message.answer("🔓 Введіть ID для розблокування:")
+    await state.set_state(States.waiting_for_unban_id)
+    await cb.answer()
+
+@dp.message(States.waiting_for_unban_id)
+async def unban_process(message: types.Message, state: FSMContext):
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute('DELETE FROM banned WHERE user_id = ?', (int(message.text),))
+    conn.commit(); conn.close()
+    await message.answer("✅ Користувача розблоковано."); await state.clear()
+
+# 3. Перекличка / Список
 @dp.callback_query(F.data == "admin_start_roll")
-async def roll_call_start_cb(cb: types.CallbackQuery):
+async def roll_call_start(cb: types.CallbackQuery):
     conn = sqlite3.connect(DB_PATH)
     conn.execute('DELETE FROM roll_call')
     users = conn.execute('SELECT user_id FROM users').fetchall()
     conn.commit(); conn.close()
-    
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🙋‍♂️ Я ТУТ!", callback_data="mark_present")]])
-    
-    for user in users:
-        try: await bot.send_message(user[0], "🔔 **ПЕРЕКЛИЧКА!**\nНатисніть кнопку, якщо ви є на парі.", reply_markup=kb)
+    for u in users:
+        try: await bot.send_message(u[0], "🔔 **ПЕРЕКЛИЧКА!**\nНатисніть кнопку нижче.", reply_markup=kb)
         except: continue
     await cb.message.answer("🚀 Перекличка запущена!"); await cb.answer()
 
 @dp.callback_query(F.data == "mark_present")
-async def mark_present_cb(cb: types.CallbackQuery):
+async def mark_present(cb: types.CallbackQuery):
     conn = sqlite3.connect(DB_PATH)
     conn.execute('INSERT OR IGNORE INTO roll_call VALUES (?, ?)', (cb.from_user.id, cb.from_user.full_name))
     conn.commit(); conn.close()
-    await cb.answer("✅ Тебе відмічено!"); await cb.message.edit_text("✅ Ти відмітився.")
+    await cb.answer("✅ Відмічено!"); await cb.message.edit_text("✅ Ти відмітився.")
+
+@dp.callback_query(F.data == "admin_show_roll")
+async def show_roll(cb: types.CallbackQuery):
+    conn = sqlite3.connect(DB_PATH)
+    prs = conn.execute('SELECT name FROM roll_call').fetchall()
+    conn.close()
+    if not prs: return await cb.message.answer("Ніхто не відмітився.")
+    res = "📋 **ПРИСУТНІ:**\n" + "\n".join([f"{i+1}. {p[0]}" for i, p in enumerate(prs)])
+    await cb.message.answer(res, parse_mode="Markdown"); await cb.answer()
+
+@dp.callback_query(F.data == "admin_list_users")
+async def list_users(cb: types.CallbackQuery):
+    conn = sqlite3.connect(DB_PATH)
+    usrs = conn.execute('SELECT user_id, name FROM users').fetchall()
+    conn.close()
+    res = "👥 **СТУДЕНТИ В БОТІ:**\n\n" + "\n".join([f"{i+1}. {u[1]} — ID: `{u[0]}`" for i, u in enumerate(usrs)])
+    await cb.message.answer(res, parse_mode="Markdown"); await cb.answer()
 
 # 4. Діагностика
 @dp.callback_query(F.data == "admin_diag")
@@ -348,11 +373,9 @@ async def save_hw(message: types.Message, state: FSMContext):
 
 @dp.message(Command("start"))
 async def start_cmd(message: types.Message):
-    # Реєстрація користувача
     conn = sqlite3.connect(DB_PATH)
     conn.execute('INSERT OR IGNORE INTO users VALUES (?, ?)', (message.from_user.id, message.from_user.full_name))
     conn.commit(); conn.close()
-
     is_adm = message.from_user.id in ADMINS
     kb = [
         [KeyboardButton(text="🏫 Очний розклад"), KeyboardButton(text="🌐 Онлайн заняття")],
@@ -366,13 +389,12 @@ async def start_cmd(message: types.Message):
 async def week_cmd(message: types.Message):
     await message.answer(f"Зараз: **{get_week_type()}**", parse_mode="Markdown")
 
-# Мідлварь для перевірки бану
 @dp.message()
-async def check_ban(message: types.Message):
+async def check_ban_and_other(message: types.Message):
     conn = sqlite3.connect(DB_PATH)
-    banned = conn.execute('SELECT user_id FROM banned WHERE user_id = ?', (message.from_user.id,)).fetchone()
+    banned = conn.execute('SELECT 1 FROM banned WHERE user_id = ?', (message.from_user.id,)).fetchone()
     conn.close()
-    if banned: return # Бот просто ігнорує забанених
+    if banned: return 
 
 async def main():
     init_db(); await dp.start_polling(bot)
