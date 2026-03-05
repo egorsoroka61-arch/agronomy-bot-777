@@ -52,7 +52,7 @@ def get_week_type():
     week_num = get_now_ua().isocalendar()[1]
     return "Знаменник" if week_num % 2 != 0 else "Чисельник"
 
-# --- 3. ТВОЇ ДАНІ (ОРИГІНАЛ) ---
+# --- 3. ТВОЇ ДАНІ (БЕЗ ЗМІН) ---
 SCHEDULE = {
     "Понеділок": {
         "Чисельник": "2. 10:10 — Сільськогосподарські машини практика (к.7а, ауд. 102)\n3. 11:50 — Ботаніка практика (к.1, ауд. 111)\n4. 13:30 — Ботаніка практика (к.1, ауд. 111)",
@@ -106,7 +106,7 @@ def get_v(d, k, lt, w):
     if isinstance(y, str): return y
     return y.get(w, "Не вказано")
 
-# --- 5. ОСНОВНІ ХЕНДЛЕРИ (СТУДЕНТИ) ---
+# --- 5. ХЕНДЛЕРИ СТУДЕНТІВ ---
 
 @dp.message(F.text == "🏫 Очний розклад")
 async def show_off(m: types.Message):
@@ -157,9 +157,8 @@ async def what_now(m: types.Message):
     curr = next((n for s, e, n in LESSON_TIMES if s <= nt <= e), None)
     nxt = next((n for s, e, n in LESSON_TIMES if nt < s), None)
     
-    # Виправлений пошук пари
-    fc = next((l for l in day_data.split('\n') if l.strip().startswith(f"{curr}.")), "Зараз перерва або пар немає.")
-    fn = next((l for l in day_data.split('\n') if l.strip().startswith(f"{nxt}.")), "На сьогодні все!")
+    fc = next((l for l in day_data.split('\n') if curr and l.strip().startswith(f"{curr}.")), "Зараз перерва або пар немає.")
+    fn = next((l for l in day_data.split('\n') if nxt and l.strip().startswith(f"{nxt}.")), "На сьогодні все!")
     
     res = f"🕒 **Час: {nt.strftime('%H:%M')}**\n\n📘 **Зараз:**\n{fc}\n\n⏭ **Наступна:**\n{fn}"
     await m.answer(res, parse_mode="Markdown")
@@ -176,9 +175,9 @@ async def show_hw(m: types.Message):
 async def week_cmd(m: types.Message):
     await m.answer(f"Зараз іде: **{get_week_type()}**", parse_mode="Markdown")
 
-# --- 6. АДМІНКА (ВИПРАВЛЕНО ТА ПЕРЕВІРЕНО) ---
+# --- 6. АДМІНКА (ПОВНИЙ ФУНКЦІОНАЛ) ---
 
-@dp.message(F.text == "⚙️ Адмінка", F.from_user.id.in_(ADMINS))
+@dp.message(F.text == "⚙️ Адмінка", lambda m: m.from_user.id in ADMINS)
 async def admin_panel(m: types.Message):
     kb = [
         [InlineKeyboardButton(text="📝 Редагувати ДЗ", callback_data="admin_edit_hw")],
@@ -191,12 +190,10 @@ async def admin_panel(m: types.Message):
     ]
     await m.answer("⚙️ ПАНЕЛЬ КЕРУВАННЯ", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
 
-# (Тут всі Callback хендлери для кнопок адмінки: broadcast, ban, roll_call, list_users)
-# Я додаю їх у максимально компактному вигляді, щоб код був цілісним
-
+# (ОБРОБНИКИ АДМІН-КНОПОК)
 @dp.callback_query(F.data == "admin_diag")
 async def diag(cb: types.CallbackQuery):
-    rep = "🧪 **ДІАГНОСТИКА РОЗКЛАДУ**\n"
+    rep = "🧪 **ДІАГНОСТИКА**\n"
     for d, w in SCHEDULE.items():
         rep += f"\n📅 {d}:\n"
         for t, txt in w.items(): rep += f"🔹 {t}: {len(txt.splitlines())} пар\n"
@@ -205,8 +202,37 @@ async def diag(cb: types.CallbackQuery):
 @dp.callback_query(F.data == "admin_list_users")
 async def list_us(cb: types.CallbackQuery):
     conn = sqlite3.connect(DB_PATH); us = conn.execute('SELECT user_id, name FROM users').fetchall(); conn.close()
+    if not us: return await cb.message.answer("База порожня."); await cb.answer()
     res = "👥 **СТУДЕНТИ:**\n" + "\n".join([f"{i+1}. {u[1]} (`{u[0]}`)" for i, u in enumerate(us)])
     await cb.message.answer(res, parse_mode="Markdown"); await cb.answer()
+
+@dp.callback_query(F.data == "admin_show_roll")
+async def show_roll_report(cb: types.CallbackQuery):
+    conn = sqlite3.connect(DB_PATH)
+    all_users = conn.execute('SELECT user_id, name FROM users').fetchall()
+    present_users = conn.execute('SELECT user_id, name FROM roll_call').fetchall()
+    conn.close()
+    if not all_users: return await cb.message.answer("База порожня.")
+    p_ids = {u[0] for u in present_users}
+    absent = [u[1] for u in all_users if u[0] not in p_ids]
+    res = f"📊 **ЗВІТ ПЕРЕКЛИЧКИ**\n✅ Присудні: {len(present_users)}\n❌ Відсутні: {len(absent)}\n\n"
+    res += "**ВІДСУТНІ:**\n" + ("\n".join([f"{i+1}. {name}" for i, name in enumerate(absent)]) if absent else "_Всі є!_")
+    await cb.message.answer(res, parse_mode="Markdown"); await cb.answer()
+
+@dp.callback_query(F.data == "admin_start_roll")
+async def roll_call_start(cb: types.CallbackQuery):
+    conn = sqlite3.connect(DB_PATH); conn.execute('DELETE FROM roll_call'); conn.commit(); conn.close()
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🙋‍♂️ Я ТУТ!", callback_data="mark_present")]])
+    conn = sqlite3.connect(DB_PATH); users = conn.execute('SELECT user_id FROM users').fetchall(); conn.close()
+    for u in users:
+        try: await bot.send_message(u[0], "🔔 **ПЕРЕКЛИЧКА!**", reply_markup=kb)
+        except: continue
+    await cb.message.answer("🚀 Запущено!"); await cb.answer()
+
+@dp.callback_query(F.data == "mark_present")
+async def mark_present(cb: types.CallbackQuery):
+    conn = sqlite3.connect(DB_PATH); conn.execute('INSERT OR IGNORE INTO roll_call VALUES (?, ?)', (cb.from_user.id, cb.from_user.full_name)); conn.commit(); conn.close()
+    await cb.answer("✅ Відмічено!"); await cb.message.edit_text("✅ Ти відмітився.")
 
 # --- 7. СТАРТ ТА ЗАПУСК ---
 
@@ -215,14 +241,13 @@ async def start(m: types.Message):
     conn = sqlite3.connect(DB_PATH)
     conn.execute('INSERT OR IGNORE INTO users VALUES (?, ?)', (m.from_user.id, m.from_user.full_name))
     conn.commit(); conn.close()
-    
     kb = [
         [KeyboardButton(text="🏫 Очний розклад"), KeyboardButton(text="🌐 Онлайн заняття")],
         [KeyboardButton(text="🔎 Що зараз?"), KeyboardButton(text="📝 Домашнє завдання")],
         [KeyboardButton(text="📢 Повідомити про зміни"), KeyboardButton(text="📅 Який тиждень?")]
     ]
     if m.from_user.id in ADMINS: kb.append([KeyboardButton(text="⚙️ Адмінка")])
-    await m.answer("Бот 2-ї групи готовий до роботи! 🚀", reply_markup=ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True))
+    await m.answer("Бот 2-ї групи готовий! 🚀", reply_markup=ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True))
 
 async def main():
     init_db(); await dp.start_polling(bot)
