@@ -18,7 +18,7 @@ DB_PATH = '/app/data/group_bot.db'
 bot = Bot(token=API_TOKEN)
 dp = Dispatcher()
 
-# Розклад дзвінків (початок та кінець пар)
+# Розклад дзвінків
 LESSON_TIMES = [
     (time(8, 30), time(9, 50), 1),
     (time(10, 10), time(11, 30), 2),
@@ -30,6 +30,8 @@ LESSON_TIMES = [
 class States(StatesGroup):
     waiting_for_hw_text = State()
     waiting_for_report = State()
+    waiting_for_broadcast = State()  # Нове: текст розсилки
+    waiting_for_ban_id = State()     # Нове: ID для бану
 
 # --- 2. БАЗА ДАНИХ ТА ТИЖДЕНЬ ---
 def init_db():
@@ -37,6 +39,10 @@ def init_db():
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute('CREATE TABLE IF NOT EXISTS homework (subject TEXT PRIMARY KEY, task TEXT)')
+    # Нові таблиці для адмін-функцій
+    cursor.execute('CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, name TEXT)')
+    cursor.execute('CREATE TABLE IF NOT EXISTS banned (user_id INTEGER PRIMARY KEY)')
+    cursor.execute('CREATE TABLE IF NOT EXISTS roll_call (user_id INTEGER PRIMARY KEY, name TEXT)')
     conn.commit()
     conn.close()
 
@@ -44,7 +50,7 @@ def get_week_type():
     week_num = datetime.now().isocalendar()[1]
     return "Знаменник" if week_num % 2 != 0 else "Чисельник"
 
-# --- 3. РОЗКЛАД ТА ВИКЛАДАЧІ (БЕЗ ЗМІН У ТЕКСТІ) ---
+# --- 3. ДАНІ (БЕЗ ЗМІН) ---
 SCHEDULE = {
     "Понеділок": {
         "Чисельник": "2. 10:10 — Сільськогосподарські машини практика (к.7а, ауд. 102)\n3. 11:50 — Ботаніка практика (к.1, ауд. 111)\n4. 13:30 — Ботаніка практика (к.1, ауд. 111)",
@@ -218,13 +224,87 @@ async def report_send(message: types.Message, state: FSMContext):
     await state.clear()
     await message.answer("Дякую, адмін отримав повідомлення! ✅")
 
+# --- РОЗДІЛ: РОЗШИРЕНА АДМІНКА ---
+
 @dp.message(F.text == "⚙️ Адмінка")
 async def admin_panel(message: types.Message):
     if message.from_user.id not in ADMINS: return
-    kb = [[InlineKeyboardButton(text="📝 Редагувати ДЗ", callback_data="admin_edit_hw")],
-          [InlineKeyboardButton(text="🧪 Діагностика", callback_data="admin_diag")]]
+    kb = [
+        [InlineKeyboardButton(text="📝 Редагувати ДЗ", callback_data="admin_edit_hw")],
+        [InlineKeyboardButton(text="📢 Розсилка групі", callback_data="admin_broadcast")],
+        [InlineKeyboardButton(text="🙋‍♂️ Почати перекличку", callback_data="admin_start_roll")],
+        [InlineKeyboardButton(text="🚫 Бан користувача", callback_data="admin_ban")],
+        [InlineKeyboardButton(text="🧪 Діагностика", callback_data="admin_diag")]
+    ]
     await message.answer("⚙️ ПАНЕЛЬ КЕРУВАННЯ", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
 
+# 1. Розсилка
+@dp.callback_query(F.data == "admin_broadcast")
+async def broadcast_start_cb(cb: types.CallbackQuery, state: FSMContext):
+    await cb.message.answer("Введіть текст оголошення для всієї групи:")
+    await state.set_state(States.waiting_for_broadcast)
+    await cb.answer()
+
+@dp.message(States.waiting_for_broadcast)
+async def broadcast_send_msg(message: types.Message, state: FSMContext):
+    conn = sqlite3.connect(DB_PATH)
+    users = conn.execute('SELECT user_id FROM users').fetchall()
+    conn.close()
+    
+    count = 0
+    for user in users:
+        try:
+            await bot.send_message(user[0], f"📢 **ВАЖЛИВЕ ОГОЛОШЕННЯ:**\n\n{message.text}")
+            count += 1
+        except: continue
+    
+    await message.answer(f"✅ Відправлено {count} студентам.")
+    await state.clear()
+
+# 2. Бан (із захистом адмінів)
+@dp.callback_query(F.data == "admin_ban")
+async def ban_start_cb(cb: types.CallbackQuery, state: FSMContext):
+    await cb.message.answer("Введіть Telegram ID студента для блокування:")
+    await state.set_state(States.waiting_for_ban_id)
+    await cb.answer()
+
+@dp.message(States.waiting_for_ban_id)
+async def ban_process_msg(message: types.Message, state: FSMContext):
+    if not message.text.isdigit(): return await message.answer("Введіть коректне ID.")
+    target_id = int(message.text)
+    
+    if target_id in ADMINS:
+        await message.answer("❌ Помилка: Ви не можете забанити адміністратора!")
+    else:
+        conn = sqlite3.connect(DB_PATH)
+        conn.execute('INSERT OR IGNORE INTO banned VALUES (?)', (target_id,))
+        conn.commit(); conn.close()
+        await message.answer(f"✅ Користувача {target_id} заблоковано.")
+    await state.clear()
+
+# 3. Перекличка
+@dp.callback_query(F.data == "admin_start_roll")
+async def roll_call_start_cb(cb: types.CallbackQuery):
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute('DELETE FROM roll_call')
+    users = conn.execute('SELECT user_id FROM users').fetchall()
+    conn.commit(); conn.close()
+    
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🙋‍♂️ Я ТУТ!", callback_data="mark_present")]])
+    
+    for user in users:
+        try: await bot.send_message(user[0], "🔔 **ПЕРЕКЛИЧКА!**\nНатисніть кнопку, якщо ви є на парі.", reply_markup=kb)
+        except: continue
+    await cb.message.answer("🚀 Перекличка запущена!"); await cb.answer()
+
+@dp.callback_query(F.data == "mark_present")
+async def mark_present_cb(cb: types.CallbackQuery):
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute('INSERT OR IGNORE INTO roll_call VALUES (?, ?)', (cb.from_user.id, cb.from_user.full_name))
+    conn.commit(); conn.close()
+    await cb.answer("✅ Тебе відмічено!"); await cb.message.edit_text("✅ Ти відмітився.")
+
+# 4. Діагностика
 @dp.callback_query(F.data == "admin_diag")
 async def diag(cb: types.CallbackQuery):
     rep = "🧪 **ТЕХНІЧНИЙ ЗВІТ**\n\n"
@@ -233,6 +313,17 @@ async def diag(cb: types.CallbackQuery):
         for t, txt in w.items(): rep += f"🔹 *{t}:*\n`{txt}`\n"
         rep += "───────────────\n"
     await cb.message.answer(rep, parse_mode="Markdown"); await cb.answer()
+
+# --- 7. ДОМАШНЄ ЗАВДАННЯ ---
+
+@dp.message(F.text == "📝 Домашнє завдання")
+async def show_hw(message: types.Message):
+    conn = sqlite3.connect(DB_PATH); cur = conn.cursor()
+    cur.execute("SELECT * FROM homework"); hws = cur.fetchall(); conn.close()
+    if not hws: return await message.answer("Завдань немає! 🌴")
+    res = "📝 **АКТУАЛЬНЕ ДЗ:**\n\n"
+    for s, t in hws: res += f"🔹 **{s}**:\n{t}\n\n"
+    await message.answer(res, parse_mode="Markdown")
 
 @dp.callback_query(F.data == "admin_edit_hw")
 async def edit_hw(cb: types.CallbackQuery):
@@ -253,19 +344,15 @@ async def save_hw(message: types.Message, state: FSMContext):
     cur.execute("INSERT OR REPLACE INTO homework VALUES (?, ?)", (sub, message.text))
     conn.commit(); conn.close(); await state.clear(); await message.answer("✅ Оновлено!")
 
-@dp.message(F.text == "📝 Домашнє завдання")
-async def show_hw(message: types.Message):
-    conn = sqlite3.connect(DB_PATH); cur = conn.cursor()
-    cur.execute("SELECT * FROM homework"); hws = cur.fetchall(); conn.close()
-    if not hws: return await message.answer("Завдань немає! 🌴")
-    res = "📝 **АКТУАЛЬНЕ ДЗ:**\n\n"
-    for s, t in hws: res += f"🔹 **{s}**:\n{t}\n\n"
-    await message.answer(res, parse_mode="Markdown")
-
-# --- 7. СТАРТ ---
+# --- 8. ЗАПУСК ТА ЗАХИСТ ---
 
 @dp.message(Command("start"))
 async def start_cmd(message: types.Message):
+    # Реєстрація користувача
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute('INSERT OR IGNORE INTO users VALUES (?, ?)', (message.from_user.id, message.from_user.full_name))
+    conn.commit(); conn.close()
+
     is_adm = message.from_user.id in ADMINS
     kb = [
         [KeyboardButton(text="🏫 Очний розклад"), KeyboardButton(text="🌐 Онлайн заняття")],
@@ -279,9 +366,16 @@ async def start_cmd(message: types.Message):
 async def week_cmd(message: types.Message):
     await message.answer(f"Зараз: **{get_week_type()}**", parse_mode="Markdown")
 
+# Мідлварь для перевірки бану
+@dp.message()
+async def check_ban(message: types.Message):
+    conn = sqlite3.connect(DB_PATH)
+    banned = conn.execute('SELECT user_id FROM banned WHERE user_id = ?', (message.from_user.id,)).fetchone()
+    conn.close()
+    if banned: return # Бот просто ігнорує забанених
+
 async def main():
     init_db(); await dp.start_polling(bot)
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO); asyncio.run(main())
-
