@@ -111,7 +111,7 @@ TEACHERS_DATA = {
 ONLINE_LINKS = {
     "ґрунтознавство": {
         "Лекція": {"Чисельник": "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFI0blFzekZkQmNxOH", "Знаменник": "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFI0blFzekZkQmNxOH"},
-        "Практика": {"Чисельник": "", "Знаменник": "https://us04web.zoom.us/j/78495547395?pwd=G7fd6KedJHhcfiSOfYlfW7Ca6l4Vk1.1"}
+        "Практика": {"Чисельник": "", "Знаменник": "https://us04web.zoom.us/j/9611234099?pwd=cWh5SnRhS2VJVG9sdkZKSTI2MDVvQT09&omn=77923259945"}
     },
     "Ботаніка": {
         "Лекція": {"Чисельник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09", "Знаменник": "https://us05web.zoom.us/j/4317764346?pwd=Ylp6M3lhZG9Fd0xoc0RVdEZTME9Idz09"},
@@ -372,3 +372,4 @@ async def main():
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO); asyncio.run(main())
+
