@@ -1,8 +1,8 @@
-import io
+import os
 import sqlite3
 from typing import Dict, List, Tuple
 import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 HEADERS = ["Група", "День", "Тиждень", "Пара", "Предмет", "Тип", "Викладач", "Посилання"]
 
@@ -97,15 +97,15 @@ def _parse_dean_cell(raw_text: str, is_horiz_merged: bool) -> Tuple[str, str, st
     return subj, l_type, teacher, link
 
 
-def export_schedule_to_excel(db_path: str) -> io.BytesIO:
-    conn = sqlite3.connect(db_path)
+def export_schedule_template(db_path: str, out_path: str) -> None:
+    conn = sqlite3.connect(db_path, timeout=15)
     cur = conn.cursor()
     cur.execute(
         """
-        SELECT g.name, s.day_name, s.week_type, s.pair_num, s.subject, s.lesson_type, s.teacher, s.link
+        SELECT g.group_name, s.day_name, s.week_type, s.pair_num, s.subject, s.lesson_type, s.teacher, s.link
         FROM schedule_items s
-        JOIN groups g ON g.id = s.group_id
-        ORDER BY g.id,
+        JOIN groups g ON g.group_id = s.group_id
+        ORDER BY g.group_id,
                  CASE s.day_name
                     WHEN 'Понеділок' THEN 1
                     WHEN 'Вівторок' THEN 2
@@ -125,28 +125,36 @@ def export_schedule_to_excel(db_path: str) -> io.BytesIO:
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Розклад"
-
     ws.append(HEADERS)
-    header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
-    header_font = Font(bold=True, color="FFFFFF")
+
+    header_fill = PatternFill(start_color="1F3864", end_color="1F3864", fill_type="solid")
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    thin_border = Border(
+        left=Side(style="thin", color="D9D9D9"),
+        right=Side(style="thin", color="D9D9D9"),
+        top=Side(style="thin", color="D9D9D9"),
+        bottom=Side(style="thin", color="D9D9D9"),
+    )
 
     for col_idx in range(1, len(HEADERS) + 1):
         cell = ws.cell(row=1, column=col_idx)
         cell.fill = header_fill
         cell.font = header_font
         cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.border = thin_border
+    ws.row_dimensions[1].height = 24
 
-    for r in rows:
-        ws.append(list(r))
+    if rows:
+        for r in rows:
+            ws.append(list(r))
+    else:
+        ws.append(["1 група", "Понеділок", "Обидва", 1, "Землеробство", "Практика", "Іванюк М.Ф.", ""])
 
     widths = [14, 14, 14, 8, 42, 13, 34, 48]
     for idx, w in enumerate(widths, start=1):
         ws.column_dimensions[openpyxl.utils.get_column_letter(idx)].width = w
 
-    bio = io.BytesIO()
-    wb.save(bio)
-    bio.seek(0)
-    return bio
+    wb.save(out_path)
 
 
 def _parse_dean_matrix(ws, db_groups: Dict[str, int]):
@@ -210,33 +218,31 @@ def _parse_dean_matrix(ws, db_groups: Dict[str, int]):
     return parsed_by_gid, matched_names
 
 
-def import_schedule_from_excel(file_bytes: bytes, db_path: str) -> Tuple[bool, str]:
+def import_schedule_excel(db_path: str, file_path: str) -> Tuple[bool, str]:
     try:
-        wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
-    except Exception as e:
-        return False, f"Не вдалося відкрити Excel-файл: {e}"
+        wb = openpyxl.load_workbook(file_path, data_only=True)
+    except Exception as exc:
+        return False, f"Не вдалося відкрити Excel-файл: {exc}"
 
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     cur = conn.cursor()
-    cur.execute("SELECT id, name FROM groups")
+    cur.execute("SELECT group_id, group_name FROM groups")
     db_groups = {name.strip(): gid for gid, name in cur.fetchall()}
 
     parsed_by_gid: Dict[int, List[Tuple]] = {}
     errors: List[str] = []
     source_note = ""
 
-    # 1. Перевірка на сирий файл деканату (аркуш Лист2 з шахматкою груп у рядку 5)
     if "Лист2" in wb.sheetnames and str(wb["Лист2"].cell(5, 1).value or "").strip() == "Номер групи":
         parsed_by_gid, matched_names = _parse_dean_matrix(wb["Лист2"], db_groups)
         if not parsed_by_gid:
             conn.close()
             return False, (
-                "Файл деканату розпізнано, але жодна з підключених у боті груп не збіглася.\n"
+                "Файл деканату розпізнано, але жодна з підключених груп не збіглася.\n"
                 f"Групи у боті: {', '.join(db_groups.keys())}"
             )
         source_note = f"шахматка деканату ({', '.join(matched_names)})"
     else:
-        # 2. Плоский формат 8 колонок ("Розклад")
         ws = wb["Розклад"] if "Розклад" in wb.sheetnames else wb.active
         for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
             if not row or all(cell is None or str(cell).strip() == "" for cell in row):
@@ -299,8 +305,8 @@ def import_schedule_from_excel(file_bytes: bytes, db_path: str) -> Tuple[bool, s
         for item in items:
             _, day_name, week_type, pair_int, subject, lesson_type, teacher, link = item
             cur.execute(
-                "SELECT link FROM saved_links WHERE group_id = ? AND subject = ? AND lesson_type = ?",
-                (gid, subject, lesson_type),
+                "SELECT link FROM saved_links WHERE subject_key = ? AND lesson_type = ? AND teacher_key = ?",
+                (subject.lower(), lesson_type, teacher.lower()),
             )
             saved = cur.fetchone()
             final_link = link if link else (saved[0] if saved else "")
@@ -315,10 +321,10 @@ def import_schedule_from_excel(file_bytes: bytes, db_path: str) -> Tuple[bool, s
             if link:
                 cur.execute(
                     """
-                    INSERT OR REPLACE INTO saved_links (group_id, subject, lesson_type, link)
+                    INSERT OR REPLACE INTO saved_links (subject_key, lesson_type, teacher_key, link)
                     VALUES (?, ?, ?, ?)
                     """,
-                    (gid, subject, lesson_type, link),
+                    (subject.lower(), lesson_type, teacher.lower(), link),
                 )
             total_inserted += 1
 
