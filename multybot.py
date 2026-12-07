@@ -1,12 +1,14 @@
 import asyncio
+import html
 import logging
 import os
+import re
 import sqlite3
 from datetime import datetime, time, timedelta, timezone
 from typing import Dict, List, Optional
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, types
-from aiogram.exceptions import TelegramUnauthorizedError
+from aiogram.exceptions import TelegramBadRequest, TelegramUnauthorizedError
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -40,6 +42,8 @@ LESSON_TIMES = [
     (time(16, 50), time(18, 10), 6),
 ]
 
+URL_RE = re.compile(r"https?://[^\s<>\"']+")
+
 # --- 2. IN-MEMORY КЕШ ДЛЯ ПІКОВИХ НАВАНТАЖЕНЬ ---
 BOT_CACHE: Dict[int, dict] = {}         # bot_id -> {"group_id": int, "group_name": str, "is_active": bool}
 ADMIN_CACHE: Dict[int, set] = {}        # group_id -> {user_id, ...}
@@ -47,6 +51,7 @@ SCHEDULE_CACHE: Dict[int, list] = {}    # group_id -> [row_dict, ...]
 
 dp = Dispatcher()
 stop_event = asyncio.Event()
+_reload_scheduled = False
 
 
 class MultiStates(StatesGroup):
@@ -66,12 +71,20 @@ class MultiStates(StatesGroup):
     stud_wait_report = State()
 
 
-def esc_md(text: str) -> str:
-    if not text:
+def esc(text: Optional[str]) -> str:
+    if text is None:
         return ""
-    for ch in ("\\", "_", "*", "`", "["):
-        text = text.replace(ch, f"\\{ch}")
-    return text
+    return html.escape(str(text), quote=False)
+
+
+def extract_valid_url(raw: Optional[str]) -> str:
+    if not raw:
+        return ""
+    match = URL_RE.search(raw.strip())
+    if not match:
+        return ""
+    url = match.group(0).rstrip(".,;)")
+    return url if len(url) >= 10 else ""
 
 
 # --- 3. БАЗА ДАНИХ ТА КЕШУВАННЯ ---
@@ -242,10 +255,10 @@ def reload_all_caches():
             "day_name": row[2],
             "week_type": row[3],
             "pair_num": row[4],
-            "subject": row[5],
-            "lesson_type": row[6],
-            "teacher": row[7],
-            "link": row[8],
+            "subject": row[5] or "",
+            "lesson_type": row[6] or "",
+            "teacher": row[7] or "Не вказано",
+            "link": row[8] or "",
         }
         SCHEDULE_CACHE.setdefault(row[1], []).append(item)
 
@@ -284,6 +297,10 @@ class GroupContextMiddleware(BaseMiddleware):
         bot_obj: Bot = data["bot"]
         ctx = BOT_CACHE.get(bot_obj.id)
         if not ctx:
+            reload_all_caches()
+            ctx = BOT_CACHE.get(bot_obj.id)
+        if not ctx:
+            logging.warning(f"Отримано подію для невідомого bot_id={bot_obj.id}. Перевірте таблицю groups.")
             return
 
         group_id = ctx["group_id"]
@@ -294,14 +311,23 @@ class GroupContextMiddleware(BaseMiddleware):
         if user is None:
             return await handler(event, data)
 
-        if is_group_staff(user.id, group_id):
-            return await handler(event, data)
-
         conn = get_conn()
         banned = conn.execute(
             "SELECT 1 FROM banned WHERE group_id = ? AND user_id = ?", (group_id, user.id)
         ).fetchone()
+        if not banned:
+            conn.execute(
+                """
+                INSERT INTO users (group_id, user_id, name) VALUES (?, ?, ?)
+                ON CONFLICT(group_id, user_id) DO UPDATE SET name = excluded.name
+                """,
+                (group_id, user.id, user.full_name),
+            )
+            conn.commit()
         conn.close()
+
+        if is_group_staff(user.id, group_id):
+            return await handler(event, data)
 
         if banned:
             if isinstance(event, types.CallbackQuery):
@@ -346,6 +372,25 @@ def build_main_keyboard(user_id: int, group_id: int) -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
 
 
+def build_group_admin_keyboard(is_active: bool) -> InlineKeyboardMarkup:
+    status_btn = "✅ Бот групи активний" if is_active else "⛔ Бот групи вимкнений"
+    kb = [
+        [InlineKeyboardButton(text="📝 Редагувати ДЗ групи", callback_data="st_edit_hw")],
+        [InlineKeyboardButton(text="🔗 Змінити посилання на пару", callback_data="st_edit_link")],
+        [InlineKeyboardButton(text="📢 Розсилка групі", callback_data="st_broadcast")],
+        [InlineKeyboardButton(text="🙋‍♂️ Почати перекличку", callback_data="st_roll_start")],
+        [InlineKeyboardButton(text="📊 Звіт переклички", callback_data="st_roll_report")],
+        [InlineKeyboardButton(text="👥 Студенти групи", callback_data="st_users")],
+        [
+            InlineKeyboardButton(text="🚫 Бан", callback_data="st_ban"),
+            InlineKeyboardButton(text="🔓 Розбан", callback_data="st_unban"),
+        ],
+        [InlineKeyboardButton(text=status_btn, callback_data="st_toggle_active")],
+        [InlineKeyboardButton(text="🧪 Діагностика розкладу", callback_data="st_diag")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=kb)
+
+
 def build_hw_payload(group_id: int, user_id: int):
     conn = get_conn()
     hws = conn.execute(
@@ -363,51 +408,49 @@ def build_hw_payload(group_id: int, user_id: int):
     if not hws:
         return "Завдань для вашої групи поки немає! 🌴", None
 
-    res = "📝 **АКТУАЛЬНЕ ДОМАШНЄ ЗАВДАННЯ:**\n_Натисніть на предмет, щоб відмітити виконання_\n\n"
+    res = "📝 <b>АКТУАЛЬНЕ ДОМАШНЄ ЗАВДАННЯ:</b>\n<i>Натисніть на предмет, щоб відмітити виконання</i>\n\n"
     kb = []
     for idx, (subj, task) in enumerate(hws):
         is_done = subj in done
         icon = "✅" if is_done else "⬜️"
-        safe_s = esc_md(subj)
-        safe_t = esc_md(task)
+        safe_s = esc(subj)
+        safe_t = esc(task)
         if is_done:
-            res += f"✅ **{safe_s}**: ~{safe_t}~\n\n"
+            res += f"✅ <b>{safe_s}</b>: <s>{safe_t}</s>\n\n"
         else:
-            res += f"🔹 **{safe_s}**:\n{safe_t}\n\n"
-        kb.append([InlineKeyboardButton(text=f"{icon} {subj}", callback_data=f"hw_t:{idx}")])
+            res += f"🔹 <b>{safe_s}</b>:\n{safe_t}\n\n"
+        kb.append([InlineKeyboardButton(text=f"{icon} {subj[:45]}", callback_data=f"hw_t:{idx}")])
 
     return res, InlineKeyboardMarkup(inline_keyboard=kb)
 
 
 async def _delayed_stop_polling():
+    global _reload_scheduled
     await asyncio.sleep(0.5)
     try:
         await dp.stop_polling()
     except RuntimeError:
         pass
+    finally:
+        _reload_scheduled = False
 
 
 def trigger_bots_reload():
+    global _reload_scheduled
     reload_all_caches()
-    asyncio.create_task(_delayed_stop_polling())
+    if not _reload_scheduled:
+        _reload_scheduled = True
+        asyncio.create_task(_delayed_stop_polling())
 
 
 # --- 6. СТУДЕНТСЬКІ ХЕНДЛЕРИ ---
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message, state: FSMContext, group_id: int, group_name: str):
     await state.clear()
-    conn = get_conn()
-    conn.execute(
-        "INSERT OR IGNORE INTO users (group_id, user_id, name) VALUES (?, ?, ?)",
-        (group_id, message.from_user.id, message.from_user.full_name),
-    )
-    conn.commit()
-    conn.close()
-
     await message.answer(
-        f"Вітаємо у боті групи **{esc_md(group_name)}**! 🌾\nОберіть потрібний розділ у меню нижче.",
+        f"Вітаємо у боті групи <b>{esc(group_name)}</b>! 🌾\nОберіть потрібний розділ у меню нижче.",
         reply_markup=build_main_keyboard(message.from_user.id, group_id),
-        parse_mode="Markdown",
+        parse_mode="HTML",
     )
 
 
@@ -421,12 +464,14 @@ async def cmd_cancel(message: types.Message, state: FSMContext, group_id: int):
 
 
 @dp.message(F.text == "📅 Який тиждень?")
-async def cmd_week(message: types.Message):
-    await message.answer(f"Зараз: **{get_week_type()}**", parse_mode="Markdown")
+async def cmd_week(message: types.Message, state: FSMContext):
+    await state.clear()
+    await message.answer(f"Зараз: <b>{get_week_type()}</b>", parse_mode="HTML")
 
 
 @dp.message(F.text == "🏫 Очний розклад")
-async def show_offline(message: types.Message, group_id: int, group_name: str):
+async def show_offline(message: types.Message, state: FSMContext, group_id: int, group_name: str):
+    await state.clear()
     now = get_now_ua()
     if now.weekday() == 6:
         return await message.answer("Вихідний! 😊")
@@ -434,27 +479,29 @@ async def show_offline(message: types.Message, group_id: int, group_name: str):
     week = get_week_type()
     day = DAYS_UA[now.weekday()]
     lessons = get_day_lessons(group_id, day, week)
-    safe_g = esc_md(group_name)
+    safe_g = esc(group_name)
 
     if not lessons:
         return await message.answer(
-            f"🏫 **ОЧНИЙ РОЗКЛАД | {safe_g} ({week})**\n📅 {day}\n────────────────────\nЗанять немає! 🎉",
-            parse_mode="Markdown",
+            f"🏫 <b>ОЧНИЙ РОЗКЛАД | {safe_g} ({week})</b>\n📅 {day}\n────────────────────\nЗанять немає! 🎉",
+            parse_mode="HTML",
         )
 
-    res = f"🏫 **ОЧНИЙ РОЗКЛАД | {safe_g} ({week})**\n📅 {day}\n────────────────────\n"
+    res = f"🏫 <b>ОЧНИЙ РОЗКЛАД | {safe_g} ({week})</b>\n📅 {day}\n────────────────────\n"
     for item in lessons:
         t_range = next(((s, e) for s, e, n in LESSON_TIMES if n == item["pair_num"]), None)
         time_str = f"{t_range[0].strftime('%H:%M')} " if t_range else ""
+        lt_str = f" — <i>{esc(item['lesson_type']).upper()}</i>" if item["lesson_type"].strip() else ""
         res += (
-            f"📘 **{item['pair_num']}. {time_str}{esc_md(item['subject'])}** — *{esc_md(item['lesson_type']).upper()}*\n"
-            f"👨‍🏫 {esc_md(item['teacher'])}\n\n"
+            f"📘 <b>{item['pair_num']}. {time_str}{esc(item['subject'])}</b>{lt_str}\n"
+            f"👨‍🏫 {esc(item['teacher'])}\n\n"
         )
-    await message.answer(res, parse_mode="Markdown")
+    await message.answer(res, parse_mode="HTML")
 
 
 @dp.message(F.text == "🌐 Онлайн заняття")
-async def show_online(message: types.Message, group_id: int, group_name: str):
+async def show_online(message: types.Message, state: FSMContext, group_id: int, group_name: str):
+    await state.clear()
     now = get_now_ua()
     if now.weekday() == 6:
         return await message.answer("Вихідний! 😊")
@@ -462,35 +509,38 @@ async def show_online(message: types.Message, group_id: int, group_name: str):
     week = get_week_type()
     day = DAYS_UA[now.weekday()]
     lessons = get_day_lessons(group_id, day, week)
-    safe_g = esc_md(group_name)
+    safe_g = esc(group_name)
 
     if not lessons:
         return await message.answer(
-            f"🌐 **ОНЛАЙН РОЗКЛАД | {safe_g} ({week})**\n📅 {day}\n────────────────────\nСьогодні пар немає! 🎉",
-            parse_mode="Markdown",
+            f"🌐 <b>ОНЛАЙН РОЗКЛАД | {safe_g} ({week})</b>\n📅 {day}\n────────────────────\nСьогодні пар немає! 🎉",
+            parse_mode="HTML",
         )
 
-    res = f"🌐 **ОНЛАЙН РОЗКЛАД | {safe_g} ({week})**\n📅 {day}\n────────────────────\n"
+    res = f"🌐 <b>ОНЛАЙН РОЗКЛАД | {safe_g} ({week})</b>\n📅 {day}\n────────────────────\n"
     kb = []
     for item in lessons:
+        lt_part = f" ({esc(item['lesson_type'])})" if item["lesson_type"].strip() else ""
         res += (
-            f"📘 **{item['pair_num']}. {esc_md(item['subject'])}** ({esc_md(item['lesson_type'])})\n"
-            f"👨‍🏫 {esc_md(item['teacher'])}\n\n"
+            f"📘 <b>{item['pair_num']}. {esc(item['subject'])}</b>{lt_part}\n"
+            f"👨‍🏫 {esc(item['teacher'])}\n\n"
         )
-        if item["link"] and "http" in item["link"]:
+        valid_url = extract_valid_url(item["link"])
+        if valid_url:
             kb.append(
-                [InlineKeyboardButton(text=f"🔗 {item['pair_num']}. {item['subject'][:22]}", url=item["link"])]
+                [InlineKeyboardButton(text=f"🔗 {item['pair_num']}. {item['subject'][:22]}", url=valid_url)]
             )
 
     await message.answer(
         res,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=kb) if kb else None,
-        parse_mode="Markdown",
+        parse_mode="HTML",
     )
 
 
 @dp.message(F.text == "🔎 Що зараз?")
-async def what_is_now(message: types.Message, group_id: int, group_name: str):
+async def what_is_now(message: types.Message, state: FSMContext, group_id: int, group_name: str):
+    await state.clear()
     now_dt = get_now_ua()
     if now_dt.weekday() == 6:
         return await message.answer("Вихідний! Відпочивайте. 😊")
@@ -507,34 +557,39 @@ async def what_is_now(message: types.Message, group_id: int, group_name: str):
     next_item = next((x for x in lessons if x["pair_num"] == next_num), None)
 
     c_text = (
-        f"{curr_item['pair_num']}. {esc_md(curr_item['subject'])} ({esc_md(curr_item['lesson_type'])})"
+        f"{curr_item['pair_num']}. {esc(curr_item['subject'])} ({esc(curr_item['lesson_type'])})"
         if curr_item
         else "Зараз перерва або пар немає."
     )
     n_text = (
-        f"{next_item['pair_num']}. {esc_md(next_item['subject'])} ({esc_md(next_item['lesson_type'])})"
+        f"{next_item['pair_num']}. {esc(next_item['subject'])} ({esc(next_item['lesson_type'])})"
         if next_item
         else "На сьогодні все!"
     )
 
     res = (
-        f"🕒 **Зараз: {now.strftime('%H:%M')}** | {esc_md(group_name)}\n"
+        f"🕒 <b>Зараз: {now.strftime('%H:%M')}</b> | {esc(group_name)}\n"
         f"📅 {day} ({week})\n\n"
-        f"📘 **Йде пара:**\n{c_text}\n\n"
-        f"⏭ **Наступна пара:**\n{n_text}"
+        f"📘 <b>Йде пара:</b>\n{c_text}\n\n"
+        f"⏭ <b>Наступна пара:</b>\n{n_text}"
     )
-    await message.answer(res, parse_mode="Markdown")
+    await message.answer(res, parse_mode="HTML")
 
 
 @dp.message(F.text == "📝 Домашнє завдання")
-async def show_hw(message: types.Message, group_id: int):
+async def show_hw(message: types.Message, state: FSMContext, group_id: int):
+    await state.clear()
     text, markup = build_hw_payload(group_id, message.from_user.id)
-    await message.answer(text, reply_markup=markup, parse_mode="Markdown")
+    await message.answer(text, reply_markup=markup, parse_mode="HTML")
 
 
 @dp.callback_query(F.data.startswith("hw_t:"))
 async def toggle_hw(cb: types.CallbackQuery, group_id: int):
-    idx = int(cb.data.split(":", 1)[1])
+    try:
+        idx = int(cb.data.split(":", 1)[1])
+    except (IndexError, ValueError):
+        return await cb.answer("Некоректний запит.")
+
     conn = get_conn()
     subjects = [
         r[0]
@@ -572,8 +627,8 @@ async def toggle_hw(cb: types.CallbackQuery, group_id: int):
 
     text, markup = build_hw_payload(group_id, uid)
     try:
-        await cb.message.edit_text(text, reply_markup=markup, parse_mode="Markdown")
-    except Exception:
+        await cb.message.edit_text(text, reply_markup=markup, parse_mode="HTML")
+    except TelegramBadRequest:
         pass
 
 
@@ -592,10 +647,10 @@ async def report_send(message: types.Message, state: FSMContext, bot: Bot, group
         try:
             await bot.send_message(
                 adm_id,
-                f"⚠️ **ПОВІДОМЛЕННЯ ВІД СТУДЕНТА ({esc_md(group_name)})**\n"
-                f"Від: {esc_md(message.from_user.full_name)} (`{message.from_user.id}`)\n"
-                f"Текст: {esc_md(message.text)}",
-                parse_mode="Markdown",
+                f"⚠️ <b>ПОВІДОМЛЕННЯ ВІД СТУДЕНТА ({esc(group_name)})</b>\n"
+                f"Від: {esc(message.from_user.full_name)} (<code>{message.from_user.id}</code>)\n"
+                f"Текст: {esc(message.text)}",
+                parse_mode="HTML",
             )
         except Exception:
             continue
@@ -611,25 +666,10 @@ async def group_admin_menu(message: types.Message, state: FSMContext, group_id: 
     await state.clear()
 
     active = BOT_CACHE.get(message.bot.id, {}).get("is_active", True)
-    status_btn = "✅ Бот групи активний" if active else "⛔ Бот групи вимкнений"
-
-    kb = [
-        [InlineKeyboardButton(text="📝 Редагувати ДЗ групи", callback_data="st_edit_hw")],
-        [InlineKeyboardButton(text="🔗 Змінити посилання на пару", callback_data="st_edit_link")],
-        [InlineKeyboardButton(text="📢 Розсилка групі", callback_data="st_broadcast")],
-        [InlineKeyboardButton(text="🙋‍♂️ Почати перекличку", callback_data="st_roll_start")],
-        [InlineKeyboardButton(text="📊 Звіт переклички", callback_data="st_roll_report")],
-        [InlineKeyboardButton(text="👥 Студенти групи", callback_data="st_users")],
-        [
-            InlineKeyboardButton(text="🚫 Бан", callback_data="st_ban"),
-            InlineKeyboardButton(text="🔓 Розбан", callback_data="st_unban"),
-        ],
-        [InlineKeyboardButton(text=status_btn, callback_data="st_toggle_active")],
-    ]
     await message.answer(
-        f"⚙️ **ПАНЕЛЬ СТАРОСТИ | {esc_md(group_name)}**",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=kb),
-        parse_mode="Markdown",
+        f"⚙️ <b>ПАНЕЛЬ СТАРОСТИ | {esc(group_name)}</b>",
+        reply_markup=build_group_admin_keyboard(active),
+        parse_mode="HTML",
     )
 
 
@@ -645,7 +685,38 @@ async def st_toggle_active(cb: types.CallbackQuery, group_id: int):
     conn.commit()
     conn.close()
     BOT_CACHE[cb.bot.id]["is_active"] = new_val
-    await cb.message.answer("✅ Бот групи активовано." if new_val else "⛔ Бот групи деактивовано.")
+    try:
+        await cb.message.edit_reply_markup(reply_markup=build_group_admin_keyboard(new_val))
+    except TelegramBadRequest:
+        pass
+    await cb.answer("✅ Бот групи активовано." if new_val else "⛔ Бот групи деактивовано.")
+
+
+@dp.callback_query(F.data == "st_diag")
+async def st_diag(cb: types.CallbackQuery, group_id: int, group_name: str):
+    if not is_group_staff(cb.from_user.id, group_id):
+        return await cb.answer("❌ Немає прав.", show_alert=True)
+
+    items = SCHEDULE_CACHE.get(group_id, [])
+    if not items:
+        await cb.message.answer(f"⚠️ Для групи <b>{esc(group_name)}</b> розклад у базі порожній.", parse_mode="HTML")
+        return await cb.answer()
+
+    lines = [f"🧪 <b>ДІАГНОСТИКА РОЗКЛАДУ | {esc(group_name)}</b> (всього записів: {len(items)})\n"]
+    for day in DAYS_UA[:6]:
+        day_items = [x for x in items if x["day_name"] == day]
+        if not day_items:
+            continue
+        lines.append(f"📅 <b>{day}:</b>")
+        for x in day_items:
+            has_url = "🔗" if extract_valid_url(x["link"]) else "➖"
+            lines.append(
+                f"  {x['pair_num']}. [{esc(x['week_type'])}] {esc(x['subject'])} ({esc(x['lesson_type'])}) {has_url}"
+            )
+    text = "\n".join(lines)
+    if len(text) > 4000:
+        text = text[:3950] + "\n..."
+    await cb.message.answer(text, parse_mode="HTML")
     await cb.answer()
 
 
@@ -654,12 +725,12 @@ async def st_edit_hw_list(cb: types.CallbackQuery, group_id: int):
     if not is_group_staff(cb.from_user.id, group_id):
         return await cb.answer("❌ Немає прав.", show_alert=True)
 
-    subjects = sorted({x["subject"] for x in SCHEDULE_CACHE.get(group_id, [])})
+    subjects = sorted({x["subject"] for x in SCHEDULE_CACHE.get(group_id, []) if x["subject"]})
     if not subjects:
         await cb.message.answer("⚠️ У розкладі цієї групи ще немає предметів. Спочатку завантажте Excel у суперадмінці.")
         return await cb.answer()
 
-    kb = [[InlineKeyboardButton(text=s, callback_data=f"st_hw_s:{i}")] for i, s in enumerate(subjects)]
+    kb = [[InlineKeyboardButton(text=s[:45], callback_data=f"st_hw_s:{i}")] for i, s in enumerate(subjects)]
     await cb.message.edit_text("Оберіть предмет для зміни ДЗ:", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
     await cb.answer()
 
@@ -670,7 +741,7 @@ async def st_edit_hw_ask(cb: types.CallbackQuery, state: FSMContext, group_id: i
         return await cb.answer("❌ Немає прав.", show_alert=True)
 
     idx = int(cb.data.split(":", 1)[1])
-    subjects = sorted({x["subject"] for x in SCHEDULE_CACHE.get(group_id, [])})
+    subjects = sorted({x["subject"] for x in SCHEDULE_CACHE.get(group_id, []) if x["subject"]})
     if idx < 0 or idx >= len(subjects):
         return await cb.answer("Предмет не знайдено.")
 
@@ -678,8 +749,8 @@ async def st_edit_hw_ask(cb: types.CallbackQuery, state: FSMContext, group_id: i
     await state.update_data(st_hw_subj=subj)
     await state.set_state(MultiStates.st_wait_hw_text)
     await cb.message.answer(
-        f"Введіть текст ДЗ для **{esc_md(subj)}** (або `-` щоб видалити завдання):",
-        parse_mode="Markdown",
+        f"Введіть текст ДЗ для <b>{esc(subj)}</b> (або <code>-</code> щоб видалити завдання):",
+        parse_mode="HTML",
     )
     await cb.answer()
 
@@ -687,24 +758,24 @@ async def st_edit_hw_ask(cb: types.CallbackQuery, state: FSMContext, group_id: i
 @dp.message(MultiStates.st_wait_hw_text)
 async def st_edit_hw_save(message: types.Message, state: FSMContext, group_id: int):
     if not message.text:
-        return await message.answer("Введіть текст завдання або `-` для видалення.")
+        return await message.answer("Введіть текст завдання або <code>-</code> для видалення.", parse_mode="HTML")
     data = await state.get_data()
     subj = data.get("st_hw_subj")
     conn = get_conn()
     if message.text.strip() == "-":
         conn.execute("DELETE FROM homework WHERE group_id = ? AND subject = ?", (group_id, subj))
         conn.execute("DELETE FROM user_hw_status WHERE group_id = ? AND subject = ?", (group_id, subj))
-        msg = f"🗑 ДЗ з предмета **{esc_md(subj)}** видалено."
+        msg = f"🗑 ДЗ з предмета <b>{esc(subj)}</b> видалено."
     else:
         conn.execute(
             "INSERT OR REPLACE INTO homework (group_id, subject, task) VALUES (?, ?, ?)",
             (group_id, subj, message.text.strip()),
         )
-        msg = f"✅ ДЗ з предмета **{esc_md(subj)}** оновлено!"
+        msg = f"✅ ДЗ з предмета <b>{esc(subj)}</b> оновлено!"
     conn.commit()
     conn.close()
     await state.clear()
-    await message.answer(msg, parse_mode="Markdown")
+    await message.answer(msg, parse_mode="HTML")
 
 
 @dp.callback_query(F.data == "st_edit_link")
@@ -712,13 +783,13 @@ async def st_edit_link_list(cb: types.CallbackQuery, group_id: int):
     if not is_group_staff(cb.from_user.id, group_id):
         return await cb.answer("❌ Немає прав.", show_alert=True)
 
-    pairs = sorted({(x["subject"], x["lesson_type"], x["teacher"]) for x in SCHEDULE_CACHE.get(group_id, [])})
+    pairs = sorted({(x["subject"], x["lesson_type"], x["teacher"]) for x in SCHEDULE_CACHE.get(group_id, []) if x["subject"]})
     if not pairs:
         await cb.message.answer("⚠️ Розклад групи порожній.")
         return await cb.answer()
 
     kb = [
-        [InlineKeyboardButton(text=f"{s} ({lt})", callback_data=f"st_lk_s:{i}")]
+        [InlineKeyboardButton(text=f"{s} ({lt})"[:45], callback_data=f"st_lk_s:{i}")]
         for i, (s, lt, _) in enumerate(pairs)
     ]
     await cb.message.edit_text("Оберіть предмет для зміни посилання:", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
@@ -731,7 +802,7 @@ async def st_edit_link_ask(cb: types.CallbackQuery, state: FSMContext, group_id:
         return await cb.answer("❌ Немає прав.", show_alert=True)
 
     idx = int(cb.data.split(":", 1)[1])
-    pairs = sorted({(x["subject"], x["lesson_type"], x["teacher"]) for x in SCHEDULE_CACHE.get(group_id, [])})
+    pairs = sorted({(x["subject"], x["lesson_type"], x["teacher"]) for x in SCHEDULE_CACHE.get(group_id, []) if x["subject"]})
     if idx < 0 or idx >= len(pairs):
         return await cb.answer("Не знайдено.")
 
@@ -739,8 +810,8 @@ async def st_edit_link_ask(cb: types.CallbackQuery, state: FSMContext, group_id:
     await state.update_data(st_lk_item=(subj, lt, teach))
     await state.set_state(MultiStates.st_wait_link_url)
     await cb.message.answer(
-        f"Надішліть нове посилання (https://...) для **{esc_md(subj)} ({esc_md(lt)})** або `-` щоб прибрати:",
-        parse_mode="Markdown",
+        f"Надішліть нове посилання (https://...) для <b>{esc(subj)} ({esc(lt)})</b> або <code>-</code> щоб прибрати:",
+        parse_mode="HTML",
     )
     await cb.answer()
 
@@ -748,13 +819,13 @@ async def st_edit_link_ask(cb: types.CallbackQuery, state: FSMContext, group_id:
 @dp.message(MultiStates.st_wait_link_url)
 async def st_edit_link_save(message: types.Message, state: FSMContext, group_id: int):
     if not message.text:
-        return await message.answer("Надішліть посилання текстом або `-`.")
+        return await message.answer("Надішліть посилання текстом або <code>-</code>.", parse_mode="HTML")
     data = await state.get_data()
     subj, lt, teach = data["st_lk_item"]
     raw = message.text.strip()
-    new_link = "" if raw == "-" else raw
+    new_link = "" if raw == "-" else extract_valid_url(raw)
 
-    if new_link and not new_link.startswith("http"):
+    if raw != "-" and not new_link:
         return await message.answer("⚠️ Посилання має починатися з http:// або https://")
 
     conn = get_conn()
@@ -770,12 +841,17 @@ async def st_edit_link_save(message: types.Message, state: FSMContext, group_id:
             """,
             (subj.lower(), lt, teach.lower(), new_link),
         )
+    else:
+        conn.execute(
+            "DELETE FROM saved_links WHERE subject_key = ? AND lesson_type = ? AND teacher_key = ?",
+            (subj.lower(), lt, teach.lower()),
+        )
     conn.commit()
     conn.close()
 
     reload_all_caches()
     await state.clear()
-    await message.answer(f"✅ Посилання для **{esc_md(subj)} ({esc_md(lt)})** оновлено!", parse_mode="Markdown")
+    await message.answer(f"✅ Посилання для <b>{esc(subj)} ({esc(lt)})</b> оновлено!", parse_mode="HTML")
 
 
 @dp.callback_query(F.data == "st_roll_start")
@@ -797,9 +873,9 @@ async def st_roll_start(cb: types.CallbackQuery, bot: Bot, group_id: int):
         try:
             await bot.send_message(
                 uid,
-                "🔔 **ПОЧАЛАСЯ ПЕРЕКЛИЧКА!**\nНатисніть кнопку нижче, щоб відмітитися.",
+                "🔔 <b>ПОЧАЛАСЯ ПЕРЕКЛИЧКА!</b>\nНатисніть кнопку нижче, щоб відмітитися.",
                 reply_markup=kb,
-                parse_mode="Markdown",
+                parse_mode="HTML",
             )
             sent += 1
             await asyncio.sleep(0.04)
@@ -820,7 +896,10 @@ async def st_mark_here(cb: types.CallbackQuery, group_id: int):
     conn.commit()
     conn.close()
     await cb.answer("✅ Відмічено!")
-    await cb.message.edit_text("✅ Ви відмітилися на занятті.")
+    try:
+        await cb.message.edit_text("✅ Ви відмітилися на занятті.")
+    except TelegramBadRequest:
+        pass
 
 
 @dp.callback_query(F.data == "st_roll_report")
@@ -838,15 +917,15 @@ async def st_roll_report(cb: types.CallbackQuery, group_id: int, group_name: str
         return await cb.answer()
 
     p_ids = {u[0] for u in pres_u}
-    absent = [esc_md(u[1]) for u in all_u if u[0] not in p_ids]
+    absent = [esc(u[1] or f"ID {u[0]}") for u in all_u if u[0] not in p_ids]
     res = (
-        f"📊 **ЗВІТ ПЕРЕКЛИЧКИ ({esc_md(group_name)})**\n"
+        f"📊 <b>ЗВІТ ПЕРЕКЛИЧКИ ({esc(group_name)})</b>\n"
         f"✅ Присутні: {len(pres_u)}\n"
         f"❌ Відсутні: {len(absent)}\n\n"
-        f"**ВІДСУТНІ:**\n"
-        + ("\n".join(f"{i+1}. {name}" for i, name in enumerate(absent)) if absent else "_Усі присутні!_")
+        f"<b>ВІДСУТНІ:</b>\n"
+        + ("\n".join(f"{i+1}. {name}" for i, name in enumerate(absent)) if absent else "<i>Усі присутні!</i>")
     )
-    await cb.message.answer(res, parse_mode="Markdown")
+    await cb.message.answer(res, parse_mode="HTML")
     await cb.answer()
 
 
@@ -862,10 +941,10 @@ async def st_list_users(cb: types.CallbackQuery, group_id: int, group_name: str)
         await cb.message.answer("У групі ще немає зареєстрованих студентів.")
         return await cb.answer()
 
-    res = f"👥 **СТУДЕНТИ ГРУПИ {esc_md(group_name)}:**\n\n" + "\n".join(
-        f"{i+1}. {esc_md(u[1])} — `{u[0]}`" for i, u in enumerate(us)
+    res = f"👥 <b>СТУДЕНТИ ГРУПИ {esc(group_name)}:</b>\n\n" + "\n".join(
+        f"{i+1}. {esc(u[1] or 'Без імені')} — <code>{u[0]}</code>" for i, u in enumerate(us)
     )
-    await cb.message.answer(res, parse_mode="Markdown")
+    await cb.message.answer(res, parse_mode="HTML")
     await cb.answer()
 
 
@@ -888,7 +967,7 @@ async def st_bc_send(message: types.Message, state: FSMContext, bot: Bot, group_
     c = 0
     for (uid,) in us:
         try:
-            await bot.send_message(uid, f"📢 **ОГОЛОШЕННЯ СТАРОСТИ:**\n\n{esc_md(message.text)}", parse_mode="Markdown")
+            await bot.send_message(uid, f"📢 <b>ОГОЛОШЕННЯ СТАРОСТИ:</b>\n\n{esc(message.text)}", parse_mode="HTML")
             c += 1
             await asyncio.sleep(0.04)
         except Exception:
@@ -918,7 +997,7 @@ async def st_ban_save(message: types.Message, state: FSMContext, group_id: int):
     conn.commit()
     conn.close()
     await state.clear()
-    await message.answer(f"✅ Користувача `{tid}` заблоковано в цій групі.", parse_mode="Markdown")
+    await message.answer(f"✅ Користувача <code>{tid}</code> заблоковано в цій групі.", parse_mode="HTML")
 
 
 @dp.callback_query(F.data == "st_unban")
@@ -959,9 +1038,9 @@ async def superadmin_menu(message: types.Message, state: FSMContext):
         [InlineKeyboardButton(text="📣 Глобальна розсилка всім групам", callback_data="sa_global_bc")],
     ]
     await message.answer(
-        f"👑 **ЦЕНТР КЕРУВАННЯ МУЛЬТИБОТОМ**\nПідключено ботів у пам'яті: **{len(BOT_CACHE)}**",
+        f"👑 <b>ЦЕНТР КЕРУВАННЯ МУЛЬТИБОТОМ</b>\nПідключено ботів у пам'яті: <b>{len(BOT_CACHE)}</b>",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=kb),
-        parse_mode="Markdown",
+        parse_mode="HTML",
     )
 
 
@@ -971,7 +1050,7 @@ async def sa_add_bot_step1(cb: types.CallbackQuery, state: FSMContext):
     if not is_superadmin(cb.from_user.id):
         return await cb.answer("❌ Доступ заборонено.", show_alert=True)
     await state.set_state(MultiStates.sa_add_bot_group)
-    await cb.message.answer("1/2. Введіть назву нової групи (наприклад: `2 група` або `Агро-3`):", parse_mode="Markdown")
+    await cb.message.answer("1/2. Введіть назву нової групи (наприклад: <code>2 група</code> або <code>Агро-3</code>):", parse_mode="HTML")
     await cb.answer()
 
 
@@ -1001,12 +1080,11 @@ async def sa_add_bot_finish(message: types.Message, state: FSMContext):
     try:
         me = await test_bot.get_me()
     except TelegramUnauthorizedError:
-        await test_bot.session.close()
         return await message.answer("❌ Невірний токен Telegram. Перевірте рядок і надішліть ще раз:")
     except Exception as exc:
+        return await message.answer(f"❌ Помилка перевірки токена: {esc(str(exc))}", parse_mode="HTML")
+    finally:
         await test_bot.session.close()
-        return await message.answer(f"❌ Помилка перевірки токена: {exc}")
-    await test_bot.session.close()
 
     conn = get_conn()
     try:
@@ -1026,9 +1104,9 @@ async def sa_add_bot_finish(message: types.Message, state: FSMContext):
 
     await state.clear()
     await message.answer(
-        f"✅ Бота @{esc_md(me.username or str(me.id))} прив'язано до групи **{esc_md(g_name)}**!\n"
+        f"✅ Бота @{esc(me.username or str(me.id))} прив'язано до групи <b>{esc(g_name)}</b>!\n"
         f"Активую нового бота за 1 секунду — після цього відкрийте його в Telegram і натисніть /start.",
-        parse_mode="Markdown",
+        parse_mode="HTML",
     )
     trigger_bots_reload()
 
@@ -1058,10 +1136,13 @@ async def sa_list_bots(cb: types.CallbackQuery):
                 InlineKeyboardButton(text="🗑 Видалити", callback_data=f"sa_del_b:{gid}"),
             ]
         )
-    await cb.message.edit_text(
-        "Натисніть на бота, щоб увімкнути/вимкнути його, або 🗑 щоб видалити з мультибота:",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=kb),
-    )
+    try:
+        await cb.message.edit_text(
+            "Натисніть на бота, щоб увімкнути/вимкнути його, або 🗑 щоб видалити з мультибота:",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=kb),
+        )
+    except TelegramBadRequest:
+        pass
     await cb.answer()
 
 
@@ -1125,8 +1206,8 @@ async def sa_add_starosta_ask_user(cb: types.CallbackQuery, state: FSMContext):
     await state.update_data(target_starosta_gid=gid)
     await state.set_state(MultiStates.sa_assign_starosta_user)
     await cb.message.answer(
-        "Надішліть **Telegram ID** студента (цифрами) або просто **перешліть сюди будь-яке його повідомлення**:",
-        parse_mode="Markdown",
+        "Надішліть <b>Telegram ID</b> студента (цифрами) або просто <b>перешліть сюди будь-яке його повідомлення</b>:",
+        parse_mode="HTML",
     )
     await cb.answer()
 
@@ -1181,17 +1262,18 @@ async def sa_add_starosta_save(message: types.Message, state: FSMContext):
     await state.clear()
 
     notify_ok = False
+    grp_bot = Bot(token=g_token)
     try:
-        grp_bot = Bot(token=g_token)
         await grp_bot.send_message(
             target_id,
-            f"👑 Вас призначено **старостою групи {esc_md(g_name)}**!\nНатисніть /start, щоб відкрити кнопку «⚙️ Адмінка групи».",
-            parse_mode="Markdown",
+            f"👑 Вас призначено <b>старостою групи {esc(g_name)}</b>!\nНатисніть /start, щоб відкрити кнопку «⚙️ Адмінка групи».",
+            parse_mode="HTML",
         )
-        await grp_bot.session.close()
         notify_ok = True
     except Exception:
         pass
+    finally:
+        await grp_bot.session.close()
 
     note = (
         "Студент отримав сповіщення у боті групи."
@@ -1199,8 +1281,8 @@ async def sa_add_starosta_save(message: types.Message, state: FSMContext):
         else "Сповіщення прийде, щойно студент натисне /start у своєму боті."
     )
     await message.answer(
-        f"✅ **{esc_md(target_name)}** (`{target_id}`) призначений старостою групи **{esc_md(g_name)}**.\n{note}",
-        parse_mode="Markdown",
+        f"✅ <b>{esc(target_name)}</b> (<code>{target_id}</code>) призначений старостою групи <b>{esc(g_name)}</b>.\n{note}",
+        parse_mode="HTML",
     )
 
 
@@ -1261,11 +1343,15 @@ async def sa_export_excel(cb: types.CallbackQuery):
         return await cb.answer("❌ Доступ заборонено.", show_alert=True)
 
     tmp_path = "/tmp/schedule_template.xlsx"
-    export_schedule_template(DB_PATH, tmp_path)
-    await cb.message.answer_document(
-        FSInputFile(tmp_path),
-        caption="📥 Актуальний шаблон розкладу. Відредагуйте потрібні групи та завантажте файл назад через «📤 Оновити розклад з Excel».",
-    )
+    try:
+        export_schedule_template(DB_PATH, tmp_path)
+        await cb.message.answer_document(
+            FSInputFile(tmp_path),
+            caption="📥 Актуальний шаблон розкладу. Відредагуйте потрібні групи та завантажте файл назад через «📤 Оновити розклад з Excel».",
+        )
+    except Exception as exc:
+        logging.exception("Помилка експорту Excel:")
+        await cb.message.answer(f"❌ Не вдалося сформувати шаблон Excel: {esc(str(exc))}", parse_mode="HTML")
     await cb.answer()
 
 
@@ -1274,7 +1360,7 @@ async def sa_import_excel_ask(cb: types.CallbackQuery, state: FSMContext):
     if not is_superadmin(cb.from_user.id):
         return await cb.answer("❌ Доступ заборонено.", show_alert=True)
     await state.set_state(MultiStates.sa_wait_excel)
-    await cb.message.answer("Надішліть заповнений файл `.xlsx` у цей чат:", parse_mode="Markdown")
+    await cb.message.answer("Надішліть заповнений файл <code>.xlsx</code> у цей чат (або /cancel):", parse_mode="HTML")
     await cb.answer()
 
 
@@ -1285,21 +1371,33 @@ async def sa_import_excel_process(message: types.Message, state: FSMContext, bot
 
     doc = message.document
     if not doc.file_name or not doc.file_name.lower().endswith(".xlsx"):
-        return await message.answer("⚠️ Потрібен файл формату `.xlsx`.")
+        return await message.answer("⚠️ Потрібен файл формату <code>.xlsx</code>.", parse_mode="HTML")
 
     tmp_in = f"/tmp/import_{doc.file_unique_id}.xlsx"
-    await bot.download(doc, destination=tmp_in)
-
-    ok, report = import_schedule_excel(DB_PATH, tmp_in)
     try:
-        os.remove(tmp_in)
-    except OSError:
-        pass
+        await bot.download(doc, destination=tmp_in)
+        ok, report = import_schedule_excel(DB_PATH, tmp_in)
+        if ok:
+            reload_all_caches()
+        await state.clear()
+        await message.answer(report)
+    except Exception as exc:
+        logging.exception("Помилка імпорту Excel:")
+        await state.clear()
+        await message.answer(f"❌ Помилка обробки Excel-файлу: {esc(str(exc))}", parse_mode="HTML")
+    finally:
+        try:
+            if os.path.exists(tmp_in):
+                os.remove(tmp_in)
+        except OSError:
+            pass
 
-    if ok:
-        reload_all_caches()
-    await state.clear()
-    await message.answer(report)
+
+@dp.message(MultiStates.sa_wait_excel)
+async def sa_import_excel_invalid(message: types.Message):
+    if not is_superadmin(message.from_user.id):
+        return
+    await message.answer("⚠️ Надішліть саме документ формату <code>.xlsx</code> або натисніть /cancel.", parse_mode="HTML")
 
 
 # 8.4. Глобальна розсилка по всіх підключених ботах
@@ -1308,7 +1406,7 @@ async def sa_global_bc_ask(cb: types.CallbackQuery, state: FSMContext):
     if not is_superadmin(cb.from_user.id):
         return await cb.answer("❌ Доступ заборонено.", show_alert=True)
     await state.set_state(MultiStates.sa_global_broadcast)
-    await cb.message.answer("Введіть текст оголошення, яке отримають студенти **всіх активних груп**:", parse_mode="Markdown")
+    await cb.message.answer("Введіть текст оголошення, яке отримають студенти <b>всіх активних груп</b>:", parse_mode="HTML")
     await cb.answer()
 
 
@@ -1328,18 +1426,20 @@ async def sa_global_bc_send(message: types.Message, state: FSMContext):
         if not users:
             continue
         g_bot = Bot(token=token)
-        for (uid,) in users:
-            try:
-                await g_bot.send_message(
-                    uid,
-                    f"📣 **ЗАГАЛЬНЕ ОГОЛОШЕННЯ:**\n\n{esc_md(message.text)}",
-                    parse_mode="Markdown",
-                )
-                total_sent += 1
-                await asyncio.sleep(0.04)
-            except Exception:
-                continue
-        await g_bot.session.close()
+        try:
+            for (uid,) in users:
+                try:
+                    await g_bot.send_message(
+                        uid,
+                        f"📣 <b>ЗАГАЛЬНЕ ОГОЛОШЕННЯ:</b>\n\n{esc(message.text)}",
+                        parse_mode="HTML",
+                    )
+                    total_sent += 1
+                    await asyncio.sleep(0.04)
+                except Exception:
+                    continue
+        finally:
+            await g_bot.session.close()
 
     conn.close()
     await state.clear()
@@ -1349,21 +1449,28 @@ async def sa_global_bc_send(message: types.Message, state: FSMContext):
 # --- 9. ЗАПУСК ЦИКЛУ МУЛЬТИБОТА ---
 async def load_valid_bots() -> List[Bot]:
     conn = get_conn()
-    rows = conn.execute("SELECT group_name, bot_token FROM groups").fetchall()
-    conn.close()
-
+    rows = conn.execute("SELECT group_id, group_name, bot_token, bot_id FROM groups").fetchall()
     valid_bots: List[Bot] = []
     active_names: List[str] = []
 
-    for g_name, token in rows:
+    for gid, g_name, token, saved_bid in rows:
         candidate = Bot(token=token)
         try:
             me = await candidate.get_me()
+            if saved_bid != me.id:
+                conn.execute(
+                    "UPDATE groups SET bot_id = ?, bot_username = ? WHERE group_id = ?",
+                    (me.id, me.username or "", gid),
+                )
+                conn.commit()
             valid_bots.append(candidate)
             active_names.append(f"{g_name} (@{me.username})")
         except Exception as exc:
             logging.error(f"Не вдалося запустити бота для групи '{g_name}': {exc}")
             await candidate.session.close()
+
+    conn.close()
+    reload_all_caches()
 
     if active_names:
         logging.info(f"Активні боти ({len(valid_bots)}): {', '.join(active_names)}")
