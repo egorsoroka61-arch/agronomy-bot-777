@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 from typing import Dict, List, Tuple
 import openpyxl
@@ -10,13 +11,20 @@ VALID_DAYS = {"Понеділок", "Вівторок", "Середа", "Чет�
 VALID_WEEKS = {"Обидва", "Чисельник", "Знаменник"}
 VALID_TYPES = {"Лекція", "Практика"}
 
-GROUP_ALIASES = {
-    "1 група": ["1 група", "агро-25001б", "25001б"],
-    "2 група": ["2 група", "агро-25002б", "25002б"],
-    "3 група": ["3 група", "агро-25003б", "25003б"],
-    "4 група": ["4 група", "агро-25004б", "25004б"],
-    "5 група": ["5 група", "агро-25005б", "25005б"],
-    "6 група": ["6 група", "агро-25006б", "25006б"],
+LEGACY_2ND_COURSE_ALIASES = {
+    "1 група": "агро25001б",
+    "2 група": "агро25002б",
+    "3 група": "агро25003б",
+    "4 група": "агро25004б",
+    "5 група": "агро25005б",
+    "6 група": "агро25006б",
+}
+
+COURSE_PREFIX_MAP = {
+    "1": "26",
+    "2": "25",
+    "3": "24",
+    "4": "23",
 }
 
 DEAN_DAY_BLOCKS = [
@@ -61,15 +69,30 @@ KNOWN_LINKS = {
 }
 
 
+def _normalize_group_key(name: str) -> str:
+    low = name.strip().lower()
+    if low in LEGACY_2ND_COURSE_ALIASES:
+        return LEGACY_2ND_COURSE_ALIASES[low]
+
+    m = re.match(r"^([1-4])\s*курс\s*(\d{1,2})\s*груп[аи]?$", low)
+    if m:
+        yr = COURSE_PREFIX_MAP[m.group(1)]
+        num = int(m.group(2))
+        return f"агро{yr}{num:03d}б"
+
+    cleaned = re.sub(r"[\s\-\(\)\._]+", "", low)
+    if re.match(r"^\d{5}[бм]", cleaned):
+        cleaned = "агро" + cleaned
+    return cleaned
+
+
 def _match_db_group(raw_group_name: str, db_groups: Dict[str, int]):
-    low = raw_group_name.strip().lower()
+    target_key = _normalize_group_key(raw_group_name)
     for db_name, gid in db_groups.items():
-        db_low = db_name.strip().lower()
-        if db_low == low:
+        if db_name.strip().lower() == raw_group_name.strip().lower():
             return db_name, gid
-        for aliases in GROUP_ALIASES.values():
-            if low in aliases and db_low in aliases:
-                return db_name, gid
+        if _normalize_group_key(db_name) == target_key:
+            return db_name, gid
     return None, None
 
 
@@ -89,7 +112,8 @@ def _parse_dean_cell(raw_text: str, is_horiz_merged: bool) -> Tuple[str, str, st
     else:
         l_type = "Лекція" if is_horiz_merged else "Практика"
 
-    teacher = KNOWN_TEACHERS.get((subj, l_type), "Не вказано")
+    default_teacher = f"Ауд. {room}" if room else "Не вказано"
+    teacher = KNOWN_TEACHERS.get((subj, l_type), default_teacher)
     link = KNOWN_LINKS.get((subj, l_type), "")
     if subj == "Безпека праці і життєдіяльності" and "(01.03)" in room:
         link = "https://us04web.zoom.us/j/78884478787?pwd=btcN5rcwnkcIRjVlHSGEsql9zXhDN3.1"
@@ -150,7 +174,7 @@ def export_schedule_template(db_path: str, out_path: str) -> None:
     else:
         ws.append(["1 група", "Понеділок", "Обидва", 1, "Землеробство", "Практика", "Іванюк М.Ф.", ""])
 
-    widths = [14, 14, 14, 8, 42, 13, 34, 48]
+    widths = [16, 14, 14, 8, 42, 13, 34, 48]
     for idx, w in enumerate(widths, start=1):
         ws.column_dimensions[openpyxl.utils.get_column_letter(idx)].width = w
 
@@ -301,30 +325,50 @@ def import_schedule_excel(db_path: str, file_path: str) -> Tuple[bool, str]:
 
     total_inserted = 0
     for gid, items in parsed_by_gid.items():
+        prev_meta: Dict[Tuple[str, str], Tuple[str, str]] = {}
+        for p_subj, p_lt, p_teach, p_link in cur.execute(
+            "SELECT subject, lesson_type, teacher, link FROM schedule_items WHERE group_id = ?",
+            (gid,),
+        ).fetchall():
+            key = (p_subj.lower(), p_lt)
+            old_t, old_l = prev_meta.get(key, ("", ""))
+            best_t = p_teach if (p_teach and not p_teach.startswith("Ауд.") and p_teach != "Не вказано") else old_t
+            best_l = p_link or old_l
+            prev_meta[key] = (best_t, best_l)
+
         cur.execute("DELETE FROM schedule_items WHERE group_id = ?", (gid,))
         for item in items:
             _, day_name, week_type, pair_int, subject, lesson_type, teacher, link = item
-            cur.execute(
-                "SELECT link FROM saved_links WHERE subject_key = ? AND lesson_type = ? AND teacher_key = ?",
-                (subject.lower(), lesson_type, teacher.lower()),
-            )
-            saved = cur.fetchone()
-            final_link = link if link else (saved[0] if saved else "")
+            old_t, old_l = prev_meta.get((subject.lower(), lesson_type), ("", ""))
+
+            final_teacher = teacher
+            if (not teacher or teacher.startswith("Ауд.") or teacher == "Не вказано") and old_t:
+                final_teacher = old_t
+
+            final_link = link or old_l
+            if not final_link:
+                cur.execute(
+                    "SELECT link FROM saved_links WHERE subject_key = ? AND lesson_type = ?",
+                    (subject.lower(), lesson_type),
+                )
+                saved = cur.fetchone()
+                if saved:
+                    final_link = saved[0]
 
             cur.execute(
                 """
                 INSERT INTO schedule_items (group_id, day_name, week_type, pair_num, subject, lesson_type, teacher, link)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (gid, day_name, week_type, pair_int, subject, lesson_type, teacher, final_link),
+                (gid, day_name, week_type, pair_int, subject, lesson_type, final_teacher, final_link),
             )
-            if link:
+            if final_link:
                 cur.execute(
                     """
                     INSERT OR REPLACE INTO saved_links (subject_key, lesson_type, teacher_key, link)
                     VALUES (?, ?, ?, ?)
                     """,
-                    (subject.lower(), lesson_type, teacher.lower(), link),
+                    (subject.lower(), lesson_type, final_teacher.lower(), final_link),
                 )
             total_inserted += 1
 
