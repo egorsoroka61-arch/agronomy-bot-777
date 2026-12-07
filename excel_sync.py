@@ -1,213 +1,327 @@
+import io
 import sqlite3
-from typing import Tuple
+from typing import Dict, List, Tuple
+import openpyxl
+from openpyxl.styles import Font, PatternFill, Alignment
 
-DAYS_ORDER = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця", "Субота"]
+HEADERS = ["Група", "День", "Тиждень", "Пара", "Предмет", "Тип", "Викладач", "Посилання"]
+
+VALID_DAYS = {"Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця", "Субота"}
 VALID_WEEKS = {"Обидва", "Чисельник", "Знаменник"}
-VALID_TYPES = {"Лекція", "Практика", "Семінар"}
+VALID_TYPES = {"Лекція", "Практика"}
+
+GROUP_ALIASES = {
+    "1 група": ["1 група", "агро-25001б", "25001б"],
+    "2 група": ["2 група", "агро-25002б", "25002б"],
+    "3 група": ["3 група", "агро-25003б", "25003б"],
+    "4 група": ["4 група", "агро-25004б", "25004б"],
+    "5 група": ["5 група", "агро-25005б", "25005б"],
+    "6 група": ["6 група", "агро-25006б", "25006б"],
+}
+
+DEAN_DAY_BLOCKS = [
+    ("Понеділок", 7, 20),
+    ("Вівторок", 21, 34),
+    ("Середа", 35, 48),
+    ("Четвер", 49, 62),
+    ("П'ятниця", 63, 74),
+    ("Субота", 75, 86),
+]
+
+KNOWN_TEACHERS = {
+    ("Землеробство", "Лекція"): "Танчик Семен Петрович",
+    ("Землеробство", "Практика"): "Іванюк М.Ф.",
+    ("Фізіологія рослин з основами біохімії", "Лекція"): "Андрій Бабицький",
+    ("Фізіологія рослин з основами біохімії", "Практика"): "Несторова Наталія Георгіївна",
+    ("Безпека праці і життєдіяльності", "Практика"): "Бондарь Валерія Іванівна",
+    ("Грунтознавство з основами геології", "Лекція"): "Забалуєв Віктор Олексійович",
+    ("Грунтознавство з основами геології", "Практика"): "Забалуєв В.О.",
+    ("Технології тваринництва пасіка", "Практика"): "Викладач кафедри конярства і бджільництва",
+    ("Генетика", "Лекція"): "Башкірова Н.В.",
+    ("Генетика", "Практика"): "Дмитренко Ю.М.",
+    ("Сільськогосподарська ентомологія", "Лекція"): "Пасічник Олена Петрівна",
+    ("Сільськогосподарська ентомологія", "Практика"): "Пасічник Лариса Петрівна",
+    ("Основи національного спротиву", "Лекція"): "Корнєєв Юрій Валентинович",
+}
+
+KNOWN_LINKS = {
+    ("Землеробство", "Лекція"): "https://us04web.zoom.us/j/88442918096?pwd=ZkR6VW5rbEUwcXBVVFlXZE93aXBQUT09",
+    ("Землеробство", "Практика"): "https://us04web.zoom.us/j/78441875391?pwd=RUJ2RjVoVXlyZFVhNEltOVBjcjRTUT09",
+    ("Фізіологія рослин з основами біохімії", "Лекція"): "https://meet.google.com/ogk-spgc-hfc",
+    ("Фізіологія рослин з основами біохімії", "Практика"): "https://meet.google.com/gxu-vzxu-ing",
+    ("Безпека праці і життєдіяльності", "Практика"): "https://us04web.zoom.us/j/5970256096?pwd=bXhyYVBMcTVOaFA1YXc3Q2J4dTJyZz09",
+    ("Грунтознавство з основами геології", "Лекція"): "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFl0blFzekZkQmNxOHVCMDY5UT09",
+    ("Грунтознавство з основами геології", "Практика"): "https://us05web.zoom.us/j/6424477381?pwd=VmNFZFl0blFzekZkQmNxOHVCMDY5UT09",
+    ("Технології тваринництва пасіка", "Практика"): "https://nubip-edu-ua.zoom.us/j/8127633515?pwd=QTEzRXQ0YWFyalZPUTZJbGlMbTMrdz09&omn=85477024245",
+    ("Генетика", "Лекція"): "https://us05web.zoom.us/j/5817763423?pwd=EwPy3tEsBaMag6Sf6h94AACWTv16EY.1",
+    ("Генетика", "Практика"): "https://us05web.zoom.us/j/2503982715?pwd=WXlJdU0vdzh4QWZiYXJqTjVZMkxZdz09",
+    ("Сільськогосподарська ентомологія", "Лекція"): "https://meet.google.com/boj-ojhk-qhr",
+    ("Сільськогосподарська ентомологія", "Практика"): "https://meet.google.com/boj-ojhk-qhr",
+    ("Основи національного спротиву", "Лекція"): "https://nubip-edu-ua.zoom.us/j/8220982428?pwd=bmM3bjlvWXgzZFdvZmJCVUVBQlBWUT09",
+}
 
 
-def export_schedule_template(db_path: str, out_path: str) -> str:
-    import openpyxl
-    from openpyxl.styles import Font, PatternFill
+def _match_db_group(raw_group_name: str, db_groups: Dict[str, int]):
+    low = raw_group_name.strip().lower()
+    for db_name, gid in db_groups.items():
+        db_low = db_name.strip().lower()
+        if db_low == low:
+            return db_name, gid
+        for aliases in GROUP_ALIASES.values():
+            if low in aliases and db_low in aliases:
+                return db_name, gid
+    return None, None
+
+
+def _parse_dean_cell(raw_text: str, is_horiz_merged: bool) -> Tuple[str, str, str, str]:
+    lines = [ln.strip() for ln in str(raw_text).split("\n") if ln.strip()]
+    subj = lines[0]
+    room = " ".join(lines[1:]) if len(lines) > 1 else ""
+
+    if subj == "Технології тваринництва" and "пасіка" in room.lower():
+        subj = "Технології тваринництва пасіка"
+        room = room.replace("пасіка", "").strip()
+
+    if subj in ("Безпека праці і життєдіяльності", "Технології тваринництва пасіка"):
+        l_type = "Практика"
+    elif subj == "Основи національного спротиву":
+        l_type = "Лекція"
+    else:
+        l_type = "Лекція" if is_horiz_merged else "Практика"
+
+    teacher = KNOWN_TEACHERS.get((subj, l_type), "Не вказано")
+    link = KNOWN_LINKS.get((subj, l_type), "")
+    if subj == "Безпека праці і життєдіяльності" and "(01.03)" in room:
+        link = "https://us04web.zoom.us/j/78884478787?pwd=btcN5rcwnkcIRjVlHSGEsql9zXhDN3.1"
+
+    return subj, l_type, teacher, link
+
+
+def export_schedule_to_excel(db_path: str) -> io.BytesIO:
+    conn = sqlite3.connect(db_path)
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT g.name, s.day_name, s.week_type, s.pair_num, s.subject, s.lesson_type, s.teacher, s.link
+        FROM schedule_items s
+        JOIN groups g ON g.id = s.group_id
+        ORDER BY g.id,
+                 CASE s.day_name
+                    WHEN 'Понеділок' THEN 1
+                    WHEN 'Вівторок' THEN 2
+                    WHEN 'Середа' THEN 3
+                    WHEN 'Четвер' THEN 4
+                    WHEN "П'ятниця" THEN 5
+                    WHEN 'Субота' THEN 6
+                    ELSE 7
+                 END,
+                 s.pair_num,
+                 s.week_type
+        """
+    )
+    rows = cur.fetchall()
+    conn.close()
 
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Розклад"
 
-    headers = ["Група", "День", "Тиждень", "Пара", "Предмет", "Тип", "Викладач", "Посилання"]
-    ws.append(headers)
+    ws.append(HEADERS)
+    header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF")
 
-    header_fill = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
-    header_font = Font(bold=True)
-    for col_idx in range(1, len(headers) + 1):
-        cell = ws.cell(1, col_idx)
+    for col_idx in range(1, len(HEADERS) + 1):
+        cell = ws.cell(row=1, column=col_idx)
         cell.fill = header_fill
         cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
 
-    conn = sqlite3.connect(db_path)
-    groups = conn.execute("SELECT group_id, group_name FROM groups ORDER BY group_name").fetchall()
-    rows = conn.execute(
-        """
-        SELECT g.group_name, s.day_name, s.week_type, s.pair_num,
-               s.subject, s.lesson_type, s.teacher, s.link
-        FROM schedule_items s
-        JOIN groups g ON g.group_id = s.group_id
-        ORDER BY g.group_name, s.day_name, s.pair_num
-        """
-    ).fetchall()
-    conn.close()
+    for r in rows:
+        ws.append(list(r))
 
-    if rows:
-        for r in rows:
-            ws.append(list(r))
-    elif groups:
-        for _, g_name in groups:
-            ws.append([g_name, "Понеділок", "Обидва", 1, "Землеробство", "Лекція", "Танчик С.П.", "https://zoom.us/..."])
-    else:
-        ws.append(["Агро-1", "Понеділок", "Обидва", 1, "Землеробство", "Лекція", "Танчик С.П.", "https://zoom.us/..."])
+    widths = [14, 14, 14, 8, 42, 13, 34, 48]
+    for idx, w in enumerate(widths, start=1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(idx)].width = w
 
-    widths = [16, 14, 14, 8, 36, 14, 26, 42]
-    for i, w in enumerate(widths, start=1):
-        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
-
-    ws_help = wb.create_sheet("Інструкція")
-    ws_help.append(["Колонка", "Допустимі значення та правила"])
-    ws_help.append(["Група", "Точна назва групи, як при створенні бота (наприклад: Агро-1)"])
-    ws_help.append(["День", "Понеділок, Вівторок, Середа, Четвер, П'ятниця, Субота"])
-    ws_help.append(["Тиждень", "Обидва (йде щотижня), Чисельник або Знаменник"])
-    ws_help.append(["Пара", "Цифра від 1 до 6"])
-    ws_help.append(["Тип", "Лекція, Практика або Семінар"])
-    ws_help.append(["Посилання", "Можна залишити порожнім - бот підставить збережене раніше посилання для цього викладача"])
-
-    wb.save(out_path)
-    return out_path
+    bio = io.BytesIO()
+    wb.save(bio)
+    bio.seek(0)
+    return bio
 
 
-def import_schedule_excel(db_path: str, file_path: str) -> Tuple[bool, str]:
-    import openpyxl
+def _parse_dean_matrix(ws, db_groups: Dict[str, int]):
+    merged_lookup = {}
+    for m_range in ws.merged_cells.ranges:
+        top_val = ws.cell(m_range.min_row, m_range.min_col).value
+        for r in range(m_range.min_row, m_range.max_row + 1):
+            for c in range(m_range.min_col, m_range.max_col + 1):
+                merged_lookup[(r, c)] = (
+                    top_val,
+                    m_range.min_row,
+                    m_range.max_row,
+                    m_range.min_col,
+                    m_range.max_col,
+                )
 
-    wb = openpyxl.load_workbook(file_path, data_only=True)
-    ws = wb["Розклад"] if "Розклад" in wb.sheetnames else wb.active
+    parsed_by_gid: Dict[int, List[Tuple]] = {}
+    matched_names: List[str] = []
 
-    # Роз'єднуємо об'єднані комірки, якщо таблицю копіювали з розкладу деканату
-    for merged_range in list(ws.merged_cells.ranges):
-        top_val = ws.cell(merged_range.min_row, merged_range.min_col).value
-        ws.unmerge_cells(str(merged_range))
-        for r in range(merged_range.min_row, merged_range.max_row + 1):
-            for c in range(merged_range.min_col, merged_range.max_col + 1):
-                ws.cell(r, c).value = top_val
-
-    rows = list(ws.iter_rows(values_only=True))
-    if len(rows) < 2:
-        return False, "❌ Файл порожній або не містить рядків із парами."
-
-    headers = [str(h).strip() if h is not None else "" for h in rows[0]]
-    required = ["Група", "День", "Тиждень", "Пара", "Предмет", "Тип"]
-    for req in required:
-        if req not in headers:
-            return False, f"❌ У таблиці відсутня обов'язкова колонка: {req}"
-
-    idx = {name: headers.index(name) for name in headers if name}
-
-    conn = sqlite3.connect(db_path)
-    group_map = {
-        name.strip().lower(): gid
-        for gid, name in conn.execute("SELECT group_id, group_name FROM groups").fetchall()
-    }
-    saved_links = {
-        (s_key, l_type, t_key): url
-        for s_key, l_type, t_key, url in conn.execute(
-            "SELECT subject_key, lesson_type, teacher_key, link FROM saved_links"
-        ).fetchall()
-    }
-
-    parsed_by_group = {}
-    errors = []
-    restored_links = 0
-
-    for row_num, row in enumerate(rows[1:], start=2):
-        if not any(row):
+    for col_idx in range(3, ws.max_column + 1):
+        group_header = ws.cell(5, col_idx).value
+        if not group_header:
             continue
-
-        raw_group = str(row[idx["Група"]] or "").strip()
-        if not raw_group:
-            continue
-
-        gid = group_map.get(raw_group.lower())
+        db_name, gid = _match_db_group(str(group_header), db_groups)
         if not gid:
-            errors.append(f"Рядок {row_num}: групу '{raw_group}' не знайдено серед підключених ботів.")
             continue
 
-        day = str(row[idx["День"]] or "").strip().capitalize()
-        if day == "Пятниця":
-            day = "П'ятниця"
-        if day not in DAYS_ORDER:
-            errors.append(f"Рядок {row_num}: некоректний день '{day}'.")
-            continue
+        matched_names.append(f"{db_name} ({group_header})")
+        items = []
 
-        week = str(row[idx["Тиждень"]] or "Обидва").strip().capitalize()
-        if week not in VALID_WEEKS:
-            errors.append(f"Рядок {row_num}: некоректний тиждень '{week}' (має бути Обидва/Чисельник/Знаменник).")
-            continue
+        for day_name, r_start, r_end in DEAN_DAY_BLOCKS:
+            for r in range(r_start, r_end + 1, 2):
+                pair_val = ws.cell(r, 2).value
+                if not pair_val:
+                    continue
+                pair_num = int(pair_val)
 
-        try:
-            pair_num = int(float(row[idx["Пара"]]))
-            if not (1 <= pair_num <= 6):
-                raise ValueError
-        except (TypeError, ValueError):
-            errors.append(f"Рядок {row_num}: некоректний номер пари '{row[idx['Пара']]}'.")
-            continue
+                m_top = merged_lookup.get((r, col_idx))
+                m_bot = merged_lookup.get((r + 1, col_idx))
+                val_top = m_top[0] if m_top else ws.cell(r, col_idx).value
+                val_bot = m_bot[0] if m_bot else ws.cell(r + 1, col_idx).value
+                lec_top = bool(m_top and m_top[4] > m_top[3])
+                lec_bot = bool(m_bot and m_bot[4] > m_bot[3])
 
-        subject = str(row[idx["Предмет"]] or "").strip()
-        if not subject:
-            errors.append(f"Рядок {row_num}: порожня назва предмета.")
-            continue
+                if not val_top and not val_bot:
+                    continue
 
-        l_type = str(row[idx["Тип"]] or "Практика").strip().capitalize()
-        if l_type not in VALID_TYPES:
-            errors.append(f"Рядок {row_num}: некоректний тип '{l_type}' (Лекція/Практика/Семінар).")
-            continue
+                if val_top == val_bot and lec_top == lec_bot:
+                    subj, l_type, teacher, link = _parse_dean_cell(val_top, lec_top)
+                    items.append((gid, day_name, "Обидва", pair_num, subj, l_type, teacher, link))
+                else:
+                    if val_top:
+                        subj, l_type, teacher, link = _parse_dean_cell(val_top, lec_top)
+                        items.append((gid, day_name, "Чисельник", pair_num, subj, l_type, teacher, link))
+                    if val_bot:
+                        subj, l_type, teacher, link = _parse_dean_cell(val_bot, lec_bot)
+                        items.append((gid, day_name, "Знаменник", pair_num, subj, l_type, teacher, link))
 
-        teacher = "Не вказано"
-        if "Викладач" in idx and row[idx["Викладач"]]:
-            teacher = str(row[idx["Викладач"]]).strip()
+        parsed_by_gid[gid] = items
 
-        link = ""
-        if "Посилання" in idx and row[idx["Посилання"]]:
-            link = str(row[idx["Посилання"]]).strip()
+    return parsed_by_gid, matched_names
 
-        cache_key = (subject.lower(), l_type, teacher.lower())
-        if not link and cache_key in saved_links:
-            link = saved_links[cache_key]
-            restored_links += 1
 
-        parsed_by_group.setdefault(gid, []).append(
-            (gid, day, week, pair_num, subject, l_type, teacher, link)
-        )
+def import_schedule_from_excel(file_bytes: bytes, db_path: str) -> Tuple[bool, str]:
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+    except Exception as e:
+        return False, f"Не вдалося відкрити Excel-файл: {e}"
+
+    conn = sqlite3.connect(db_path)
+    cur = conn.cursor()
+    cur.execute("SELECT id, name FROM groups")
+    db_groups = {name.strip(): gid for gid, name in cur.fetchall()}
+
+    parsed_by_gid: Dict[int, List[Tuple]] = {}
+    errors: List[str] = []
+    source_note = ""
+
+    # 1. Перевірка на сирий файл деканату (аркуш Лист2 з шахматкою груп у рядку 5)
+    if "Лист2" in wb.sheetnames and str(wb["Лист2"].cell(5, 1).value or "").strip() == "Номер групи":
+        parsed_by_gid, matched_names = _parse_dean_matrix(wb["Лист2"], db_groups)
+        if not parsed_by_gid:
+            conn.close()
+            return False, (
+                "Файл деканату розпізнано, але жодна з підключених у боті груп не збіглася.\n"
+                f"Групи у боті: {', '.join(db_groups.keys())}"
+            )
+        source_note = f"шахматка деканату ({', '.join(matched_names)})"
+    else:
+        # 2. Плоский формат 8 колонок ("Розклад")
+        ws = wb["Розклад"] if "Розклад" in wb.sheetnames else wb.active
+        for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+            if not row or all(cell is None or str(cell).strip() == "" for cell in row):
+                continue
+
+            padded = list(row[:8]) + [None] * max(0, 8 - len(row))
+            g_name, day_name, week_type, pair_num, subject, lesson_type, teacher, link = padded
+
+            g_name = str(g_name or "").strip()
+            day_name = str(day_name or "").strip().capitalize()
+            if day_name == "Пятниця":
+                day_name = "П'ятниця"
+            week_type = str(week_type or "Обидва").strip().capitalize()
+            subject = str(subject or "").strip()
+            lesson_type = str(lesson_type or "Лекція").strip().capitalize()
+            teacher = str(teacher or "Не вказано").strip()
+            link = str(link or "").strip()
+
+            _, gid = _match_db_group(g_name, db_groups)
+            if not gid:
+                errors.append(f"Рядок {row_idx}: невідома група '{g_name}'")
+                continue
+            if day_name not in VALID_DAYS:
+                errors.append(f"Рядок {row_idx}: некоректний день '{day_name}'")
+                continue
+            if week_type not in VALID_WEEKS:
+                errors.append(f"Рядок {row_idx}: некоректний тиждень '{week_type}'")
+                continue
+            try:
+                pair_int = int(pair_num)
+                if not (1 <= pair_int <= 8):
+                    raise ValueError
+            except Exception:
+                errors.append(f"Рядок {row_idx}: некоректний номер пари '{pair_num}'")
+                continue
+            if not subject:
+                errors.append(f"Рядок {row_idx}: порожня назва предмета")
+                continue
+            if lesson_type not in VALID_TYPES:
+                lesson_type = "Лекція"
+
+            parsed_by_gid.setdefault(gid, []).append(
+                (gid, day_name, week_type, pair_int, subject, lesson_type, teacher, link)
+            )
+        source_note = "таблиця Excel"
 
     if errors:
         conn.close()
         preview = "\n".join(errors[:10])
-        more = f"\n...та ще {len(errors) - 10} помилок." if len(errors) > 10 else ""
-        return False, f"⚠️ Імпорт скасовано через помилки у файлі:\n\n{preview}{more}"
+        more = f"\n...та ще {len(errors) - 10} помилок" if len(errors) > 10 else ""
+        return False, f"Імпорт скасовано через помилки:\n{preview}{more}"
 
-    if not parsed_by_group:
+    if not parsed_by_gid:
         conn.close()
-        return False, "❌ У таблиці не знайдено жодного валідного рядка розкладу."
+        return False, "У файлі не знайдено жодного рядка з розкладом."
 
-    try:
-        conn.execute("BEGIN")
-        for gid, items in parsed_by_group.items():
-            conn.execute("DELETE FROM schedule_items WHERE group_id = ?", (gid,))
-            conn.executemany(
+    total_inserted = 0
+    for gid, items in parsed_by_gid.items():
+        cur.execute("DELETE FROM schedule_items WHERE group_id = ?", (gid,))
+        for item in items:
+            _, day_name, week_type, pair_int, subject, lesson_type, teacher, link = item
+            cur.execute(
+                "SELECT link FROM saved_links WHERE group_id = ? AND subject = ? AND lesson_type = ?",
+                (gid, subject, lesson_type),
+            )
+            saved = cur.fetchone()
+            final_link = link if link else (saved[0] if saved else "")
+
+            cur.execute(
                 """
-                INSERT INTO schedule_items
-                (group_id, day_name, week_type, pair_num, subject, lesson_type, teacher, link)
+                INSERT INTO schedule_items (group_id, day_name, week_type, pair_num, subject, lesson_type, teacher, link)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                items,
+                (gid, day_name, week_type, pair_int, subject, lesson_type, teacher, final_link),
             )
-            for _, _, _, _, subj, lt, teach, url in items:
-                if url and "http" in url:
-                    conn.execute(
-                        """
-                        INSERT OR REPLACE INTO saved_links (subject_key, lesson_type, teacher_key, link)
-                        VALUES (?, ?, ?, ?)
-                        """,
-                        (subj.lower(), lt, teach.lower(), url),
-                    )
-        conn.commit()
-    except Exception as exc:
-        conn.rollback()
-        conn.close()
-        return False, f"❌ Помилка запису в базу даних: {exc}"
+            if link:
+                cur.execute(
+                    """
+                    INSERT OR REPLACE INTO saved_links (group_id, subject, lesson_type, link)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (gid, subject, lesson_type, link),
+                )
+            total_inserted += 1
 
+    conn.commit()
     conn.close()
-    total_lessons = sum(len(v) for v in parsed_by_group.values())
-    return (
-        True,
-        f"✅ Розклад успішно оновлено!\n"
-        f"• Оновлено груп: {len(parsed_by_group)}\n"
-        f"• Завантажено пар: {total_lessons}\n"
-        f"• Автоматично підтягнуто збережених посилань: {restored_links}",
-    )
+    return True, f"Оновлено {total_inserted} пар для {len(parsed_by_gid)} груп(и) ({source_note})."
