@@ -974,21 +974,17 @@ async def sa_add_bot_finish(message: types.Message, state: FSMContext):
     )
     await trigger_bots_reload()
 
+async def _delayed_stop_polling():
+    await asyncio.sleep(0.5)
+    try:
+        await dp.stop_polling()
+    except RuntimeError:
+        pass
 
-@dp.callback_query(F.data == "sa_list_bots")
-async def sa_list_bots(cb: types.CallbackQuery):
-    if not is_superadmin(cb.from_user.id):
-        return await cb.answer("❌ Доступ заборонено.", show_alert=True)
 
-    conn = get_conn()
-    rows = conn.execute(
-        "SELECT group_id, group_name, bot_username, is_active FROM groups ORDER BY group_name"
-    ).fetchall()
-    conn.close()
-
-    if not rows:
-        await cb.message.answer("Список ботів порожній.")
-        return await cb.answer()
+async def trigger_bots_reload():
+    reload_all_caches()
+    asyncio.create_task(_delayed_stop_polling())
 
     kb = []
     for gid, gname, uname, active in rows:
