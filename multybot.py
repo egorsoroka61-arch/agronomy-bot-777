@@ -22,7 +22,7 @@ from aiogram.types import (
 )
 
 # --- 1. НАЛАШТУВАННЯ ---
-API_TOKEN = os.getenv("8693802279:AAHnOOrz1TCsPGnGcho8oRsNyq3HUPwJoAw", "").strip().strip('"').strip("'")
+API_TOKEN = os.getenv("BOT_TOKEN", "").strip("8693802279:AAHnOOrz1TCsPGnGcho8oRsNyq3HUPwJoAw").strip('"').strip("'")
 ADMINS = {1604690472}
 DB_PATH = os.getenv("DB_PATH", "/app/data/group_bot.db").strip()
 
