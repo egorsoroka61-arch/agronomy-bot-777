@@ -7,7 +7,9 @@ import sqlite3
 from datetime import datetime, time, timedelta, timezone
 from typing import Dict, List, Optional
 
+import aiohttp
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, types
+from aiogram.enums import ChatAction
 from aiogram.exceptions import TelegramBadRequest, TelegramUnauthorizedError
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -29,6 +31,10 @@ SUPERADMINS = {1604690472}
 
 INIT_GROUP_NAME = os.getenv("INIT_GROUP_NAME", "").strip().strip('"').strip("'")
 INIT_BOT_TOKEN = os.getenv("INIT_BOT_TOKEN", "").strip().strip('"').strip("'")
+
+N8N_WEBHOOK_URL = os.getenv("N8N_WEBHOOK_URL", "").strip()
+N8N_WEBHOOK_SECRET = os.getenv("N8N_WEBHOOK_SECRET", "").strip()
+N8N_TIMEOUT_SEC = int(os.getenv("N8N_TIMEOUT_SEC", "35"))
 
 UA_TZ = timezone(timedelta(hours=2))
 DAYS_UA = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця", "Субота", "Неділя"]
@@ -69,6 +75,7 @@ class MultiStates(StatesGroup):
     st_wait_unban_id = State()
     # Студент
     stud_wait_report = State()
+    stud_wait_ai = State()
 
 
 def esc(text: Optional[str]) -> str:
@@ -361,6 +368,7 @@ def build_main_keyboard(user_id: int, group_id: int) -> ReplyKeyboardMarkup:
         [KeyboardButton(text="🏫 Очний розклад"), KeyboardButton(text="🌐 Онлайн заняття")],
         [KeyboardButton(text="🔎 Що зараз?"), KeyboardButton(text="📝 Домашнє завдання")],
         [KeyboardButton(text="📢 Повідомити про зміни"), KeyboardButton(text="📅 Який тиждень?")],
+        [KeyboardButton(text="🤖 ШІ-помічник")],
     ]
     admin_row = []
     if is_group_staff(user_id, group_id):
@@ -422,6 +430,108 @@ def build_hw_payload(group_id: int, user_id: int):
         kb.append([InlineKeyboardButton(text=f"{icon} {subj[:45]}", callback_data=f"hw_t:{idx}")])
 
     return res, InlineKeyboardMarkup(inline_keyboard=kb)
+
+
+def build_ai_context_payload(group_id: int) -> dict:
+    now = get_now_ua()
+    week_type = get_week_type()
+    today_name = DAYS_UA[now.weekday()]
+
+    def format_day_brief(d_name: str, w_type: str) -> str:
+        if d_name == "Неділя":
+            return "Неділя (вихідний)"
+        lessons = get_day_lessons(group_id, d_name, w_type)
+        if not lessons:
+            return f"{d_name}: пар немає"
+        rows = []
+        for x in lessons:
+            t_range = next(((s, e) for s, e, n in LESSON_TIMES if n == x["pair_num"]), None)
+            t_str = f"{t_range[0].strftime('%H:%M')}-{t_range[1].strftime('%H:%M')}" if t_range else ""
+            link_str = f" | посилання: {x['link']}" if x.get("link") else ""
+            rows.append(
+                f"{x['pair_num']} пара ({t_str}): {x['subject']} ({x['lesson_type']}) - {x['teacher']}{link_str}"
+            )
+        return f"{d_name}:\n" + "\n".join(rows)
+
+    tomorrow_dt = now + timedelta(days=1)
+    tmr_week_num = tomorrow_dt.isocalendar()[1]
+    tmr_week_type = "Знаменник" if tmr_week_num % 2 != 0 else "Чисельник"
+    tmr_name = DAYS_UA[tomorrow_dt.weekday()]
+
+    week_lines = []
+    for d_name in DAYS_UA[:6]:
+        lessons = get_day_lessons(group_id, d_name, week_type)
+        if lessons:
+            week_lines.append(format_day_brief(d_name, week_type))
+    schedule_week = "\n\n".join(week_lines) if week_lines else "Розклад на тиждень порожній."
+
+    conn = get_conn()
+    hw_rows = conn.execute(
+        "SELECT subject, task FROM homework WHERE group_id = ? ORDER BY subject", (group_id,)
+    ).fetchall()
+    conn.close()
+
+    hw_text = (
+        "\n".join(f"- {subj}: {task}" for subj, task in hw_rows)
+        if hw_rows
+        else "Актуальних домашніх завдань у базі немає."
+    )
+
+    return {
+        "current_datetime": now.strftime("%Y-%m-%d %H:%M"),
+        "day_of_week": today_name,
+        "week_type": week_type,
+        "schedule_today": format_day_brief(today_name, week_type),
+        "schedule_tomorrow": format_day_brief(tmr_name, tmr_week_type),
+        "schedule_week": schedule_week,
+        "homework": hw_text,
+    }
+
+
+async def ask_n8n_assistant(
+    user_id: int,
+    user_name: str,
+    group_id: int,
+    group_name: str,
+    question: str,
+) -> str:
+    if not N8N_WEBHOOK_URL:
+        return "⚠️ ШІ-помічник ще не підключений (не задано змінну N8N_WEBHOOK_URL)."
+
+    payload = {
+        "session_id": f"{group_id}_{user_id}",
+        "user_id": user_id,
+        "user_name": user_name,
+        "group_id": group_id,
+        "group_name": group_name,
+        "question": question,
+        "context": build_ai_context_payload(group_id),
+    }
+    headers = {"Content-Type": "application/json"}
+    if N8N_WEBHOOK_SECRET:
+        headers["X-Webhook-Secret"] = N8N_WEBHOOK_SECRET
+
+    timeout = aiohttp.ClientTimeout(total=N8N_TIMEOUT_SEC)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(N8N_WEBHOOK_URL, json=payload, headers=headers) as resp:
+                if resp.status != 200:
+                    body = await resp.text()
+                    logging.error(f"n8n HTTP {resp.status}: {body[:300]}")
+                    return "⚠️ ШІ-помічник тимчасово недоступний. Спробуйте трохи пізніше."
+                data = await resp.json(content_type=None)
+                if isinstance(data, list) and data:
+                    data = data[0]
+                if isinstance(data, dict):
+                    reply = data.get("reply") or data.get("output") or data.get("text")
+                    if reply:
+                        return str(reply).strip()
+                return "⚠️ ШІ-помічник повернув порожню відповідь."
+    except asyncio.TimeoutError:
+        return "⏳ ШІ-помічник занадто довго формує відповідь. Спробуйте поставити питання коротше."
+    except Exception as exc:
+        logging.error(f"Помилка звернення до n8n: {exc}")
+        return "⚠️ Не вдалося зв'язатися з ШІ-помічником."
 
 
 async def _delayed_stop_polling():
@@ -656,6 +766,47 @@ async def report_send(message: types.Message, state: FSMContext, bot: Bot, group
             continue
     await state.clear()
     await message.answer("Дякую, староста отримав повідомлення! ✅")
+
+
+@dp.message(F.text == "🤖 ШІ-помічник")
+async def ai_helper_start(message: types.Message, state: FSMContext, group_name: str):
+    await state.set_state(MultiStates.stud_wait_ai)
+    exit_kb = ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text="🔙 Вийти з ШІ-помічника")]],
+        resize_keyboard=True,
+    )
+    await message.answer(
+        f"🤖 <b>ШІ-помічник групи {esc(group_name)} активований.</b>\n\n"
+        "Запитуй про пари на сьогодні, завтра чи весь тиждень, посилання, домашку, довідки в деканаті, гуртожиток або оплату навчання.\n\n"
+        "Щоб повернутися до звичайного меню, натисни кнопку нижче або /cancel.",
+        reply_markup=exit_kb,
+        parse_mode="HTML",
+    )
+
+
+@dp.message(MultiStates.stud_wait_ai, F.text == "🔙 Вийти з ШІ-помічника")
+async def ai_helper_exit(message: types.Message, state: FSMContext, group_id: int):
+    await state.clear()
+    await message.answer(
+        "Повернулися до головного меню.",
+        reply_markup=build_main_keyboard(message.from_user.id, group_id),
+    )
+
+
+@dp.message(MultiStates.stud_wait_ai)
+async def ai_helper_message(message: types.Message, bot: Bot, group_id: int, group_name: str):
+    if not message.text:
+        return await message.answer("Напиши запитання текстом або натисни «🔙 Вийти з ШІ-помічника».")
+
+    await bot.send_chat_action(chat_id=message.chat.id, action=ChatAction.TYPING)
+    answer = await ask_n8n_assistant(
+        user_id=message.from_user.id,
+        user_name=message.from_user.full_name,
+        group_id=group_id,
+        group_name=group_name,
+        question=message.text.strip(),
+    )
+    await message.answer(esc(answer), parse_mode="HTML", disable_web_page_preview=True)
 
 
 # --- 7. ПАНЕЛЬ СТАРОСТИ ГРУПИ ---
