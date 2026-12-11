@@ -34,7 +34,7 @@ INIT_BOT_TOKEN = os.getenv("INIT_BOT_TOKEN", "").strip().strip('"').strip("'")
 
 N8N_WEBHOOK_URL = os.getenv("N8N_WEBHOOK_URL", "https://h56569l.app.n8n.cloud/webhook/student-assistant").strip()
 N8N_WEBHOOK_SECRET = os.getenv("N8N_WEBHOOK_SECRET", "Anna_123458210").strip()
-N8N_TIMEOUT_SEC = int(os.getenv("N8N_TIMEOUT_SEC", "35"))
+N8N_TIMEOUT_SEC = int(os.getenv("N8N_TIMEOUT_SEC", "60"))
 
 UA_TZ = timezone(timedelta(hours=2))
 DAYS_UA = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця", "Субота", "Неділя"]
